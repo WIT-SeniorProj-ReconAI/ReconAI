@@ -1,1 +1,119 @@
 # ReconAI
+
+An AI-powered penetration-testing assistant that automates the reconnaissance and
+assessment phases of a server audit and turns raw scan output into a prioritized,
+plain-English vulnerability report.
+
+> **Authorization only.** ReconAI is designed to scan only targets that have been
+> pre-registered with explicit proof of authorization.
+
+This repo is the **initial project template** — structure, the database models, and a
+runnable skeleton. The scanning engine, LLM analysis, and report generator come later.
+
+## Stack
+
+| Layer | Technology |
+|-------|------------|
+| Frontend | React 18, TypeScript, Vite, Tailwind |
+| Backend | Python 3.12, FastAPI |
+| ORM / migrations | SQLAlchemy 2.0 (async) + Alembic |
+| Database | PostgreSQL 16 (JSONB) |
+
+```
+ReconAI/
+├─ backend/    FastAPI app, ORM models (app/models/), Alembic migrations
+├─ frontend/   React + TypeScript + Tailwind SPA
+└─ docker-compose.yml
+```
+
+## Quickstart (full stack in Docker)
+
+Runs everything — DB, backend, frontend — in containers. Good for a one-shot
+"does it all wire up" check or a demo, but not the recommended day-to-day dev loop
+(see below).
+
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+- Backend: http://localhost:8000 (docs at `/docs`, health at `/health`)
+- Frontend: http://localhost:5173
+
+## Local development (recommended)
+
+Run **Postgres in Docker** and the **app code natively**. You get hot reload that
+actually works (uvicorn `--reload`, Vite HMR), and your editor's LSP/debugger/tests
+run directly against `.venv` and `node_modules` — while the database still matches
+production exactly.
+
+### 1. Start Postgres only
+
+```bash
+cp .env.example .env          # first time only
+docker compose up -d db       # starts just the db service, detached
+docker compose ps             # STATUS should read "healthy"
+```
+
+This creates the `reconai_pgdata` named volume, so your data survives restarts. The
+container publishes port `5432` on localhost.
+
+DB lifecycle:
+
+```bash
+docker compose stop db        # pause (keeps data)
+docker compose start db       # resume
+docker compose down           # remove container, KEEP data
+docker compose down -v        # remove container AND wipe all data
+```
+
+### 2. Backend (native)
+
+```bash
+cd backend
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+alembic upgrade head          # create the tables in the Dockerized Postgres
+uvicorn app.main:app --reload
+```
+
+The default `DATABASE_URL` already points at the Dockerized Postgres on
+`localhost:5432`, so there's nothing to configure.
+
+> **Host gotcha:** for the **native** backend the DB host is `localhost`. The
+> `backend` *container* in `docker-compose.yml` instead talks to `db` (the compose
+> service name) — that's why the compose file overrides `DATABASE_URL` to `@db:5432`.
+> You only use the `localhost` form for native dev.
+
+### 3. Frontend (native)
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+## Database
+
+Seven tables cover the lifecycle of a scan — `user`, `target`, `scan`, `scan_result`,
+`finding`, `report`, `cve_cache` — defined in `backend/app/models/`. Raw scanner output
+and per-finding evidence live in JSONB columns.
+
+```bash
+cd backend
+alembic revision --autogenerate -m "describe change"   # create a migration
+alembic upgrade head                                    # apply
+```
+
+Reset to a clean database (drop everything, re-migrate):
+
+```bash
+docker compose down -v && docker compose up -d db       # wait for "healthy"
+cd backend && alembic upgrade head
+```
+
+Open a psql shell inside the container:
+
+```bash
+docker compose exec db psql -U reconai -d reconai
+```
