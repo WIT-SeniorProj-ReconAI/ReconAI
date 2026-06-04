@@ -17,10 +17,10 @@ below are relative to `backend/app/scanning/` unless noted.
 | `schema.py` | The normalized finding schema (`NormalizedFinding`, `TargetRef`, `ServiceInfo`) and `ModuleResult`. Every module speaks this. |
 | `base.py` | The `ScanModule` abstract base class — the contract every module implements. |
 | `context.py` | `ScanContext`: per-scan state shared across modules (discovered open ports, host/domain info). How modules cooperate. |
-| `runner.py` | `run_command` — the one place subprocess execution, timeouts, and "tool not installed" handling live. |
+| `runner.py` | `run_command` (subprocess execution, timeouts, "tool not installed" handling) and `run_tool_to_file` (for tools that only write structured output to a file, e.g. whatweb/nikto/sslyze). |
 | `pipeline.py` | `order_modules` (topological sort) and `run_pipeline` (filter by `applies_to`, run, isolate failures). |
 | `registry.py` | `all_modules()` — the set of modules the pipeline runs. |
-| `modules/` | The modules themselves. `modules/__init__.py` holds `BUILTIN_MODULES`. |
+| `modules/` | The modules themselves (`port_scan`, `dns`, `web_fingerprint`, `web_vuln`, `tls`). `modules/__init__.py` holds `BUILTIN_MODULES`. |
 | `cli.py` | `python -m app.scanning.cli <host>` — run the pipeline without a database. |
 
 ## How it fits together
@@ -101,14 +101,19 @@ That's it — the pipeline discovers it, orders it by `requires`, and runs it wh
   missing-tool handling stay uniform. Raise nothing special for a missing tool — the runner
   raises `ToolNotInstalledError` and the pipeline turns it into a clean skip.
 - **Mutate `ctx`** for anything a later module needs; **return** everything for persistence.
-- **Make the parser a plain function** (like `parse_nmap_xml`) separate from `run`, so it
-  can be unit-tested against a recorded fixture without the tool or the network. See
-  `backend/tests/test_port_scan.py`.
+- **Make the parser a plain function** (like `parse_nmap_xml`, `parse_whatweb_json`)
+  separate from `run`, so it can be unit-tested against a recorded fixture without the tool
+  or the network. See `backend/tests/test_port_scan.py` and friends.
+- **Parsing loosely-typed JSON under pyright strict:** annotate the `json.loads` boundary
+  (`cast("list[Any] | dict[str, Any]", ...)`), annotate collections pulled out with
+  `or []`/`or {}` (the empty literal is otherwise `Unknown`), and traverse with an
+  `_get(obj, key) -> Any` helper rather than chained `.get()` on `Any`. See `tls.py`.
 - If your module depends on another's output, declare it: `requires = ("port_scan",)`.
 
-## Planned modules
+## Modules
 
-Per design doc §2: `service_enum` (nmap `-sV` detail), `dns` (dnspython), `subdomain`
-(subfinder), `web_fingerprint` (WhatWeb), `web_vuln` (Nikto), `tls` (sslyze / testssl.sh),
-`osint` (Shodan, optional). Each new CLI tool also gets installed in
-`backend/Dockerfile.worker`.
+Implemented: `port_scan` (nmap), `dns` (dnspython), `web_fingerprint` (WhatWeb), `web_vuln`
+(Nikto), `tls` (sslyze). Each CLI tool is installed in `backend/Dockerfile.worker`.
+
+Still planned (design doc §2): `service_enum` (deeper nmap `-sV`), `subdomain` (subfinder),
+`osint` (Shodan, optional).

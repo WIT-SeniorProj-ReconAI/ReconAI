@@ -38,12 +38,29 @@ class OpenPort:
     @property
     def is_http(self) -> bool:
         svc = (self.service or "").lower()
-        return svc.startswith("http") or self.port in _HTTP_PORTS or self.port in _HTTPS_PORTS
+        # nmap sometimes can't name an HTTP service (falls back to its port-name
+        # table, e.g. "ppp" for 3000) even though the banner is clearly HTTP, so
+        # also sniff the banner.
+        banner = (self.banner or "").lower()
+        return (
+            svc.startswith("http")
+            or self.port in _HTTP_PORTS
+            or self.port in _HTTPS_PORTS
+            or "http/" in banner
+        )
 
     @property
     def is_tls(self) -> bool:
         svc = (self.service or "").lower()
         return "https" in svc or "ssl" in svc or "tls" in svc or self.port in _HTTPS_PORTS
+
+    @property
+    def scheme(self) -> str:
+        return "https" if self.is_tls else "http"
+
+    def url(self, host: str) -> str:
+        """The base URL for reaching this port on ``host`` (e.g. ``http://host:8080``)."""
+        return f"{self.scheme}://{host}:{self.port}"
 
 
 @dataclass

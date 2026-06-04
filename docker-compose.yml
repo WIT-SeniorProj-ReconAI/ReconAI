@@ -52,5 +52,25 @@ services:
     depends_on:
       - backend
 
+  # Authorized scan targets for testing the modules. Not part of the normal
+  # stack — start them explicitly with the "test" profile, e.g.
+  #   docker compose --profile test up -d juiceshop tls-target
+  # The worker reaches them on the compose network by service name.
+
+  # Intentionally-vulnerable web app for the web modules (http://juiceshop:3000).
+  juiceshop:
+    image: bkimminich/juice-shop
+    profiles: ["test"]
+    ports:
+      - "3000:3000"
+
+  # HTTPS server with a self-signed cert and deprecated TLS versions enabled,
+  # for the tls module (https://tls-target:443).
+  tls-target:
+    build: ./docker/tls-target
+    profiles: ["test"]
+    ports:
+      - "8443:443"
+
 volumes:
   reconai_pgdata:

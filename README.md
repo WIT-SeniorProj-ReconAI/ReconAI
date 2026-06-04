@@ -128,10 +128,17 @@ in `backend/app/scanning/` (engine) and `backend/app/worker/` (job runner).
 
 > **Authorization only.** Only scan hosts you own or are explicitly authorized to scan.
 
-### Dependency: nmap
+### Scanner tools
 
-The modules shell out to real scanner binaries. Today only **nmap** is required (more land
-with future modules); a module whose tool is missing is skipped gracefully.
+The modules shell out to real scanner binaries; a module whose tool is missing is skipped
+gracefully, so the pipeline still runs. The current modules use **nmap** (`port_scan`),
+**WhatWeb** (`web_fingerprint`), **Nikto** (`web_vuln`), and **sslyze** (`tls`); `dns` uses
+the bundled `dnspython`.
+
+The **Docker `worker` image ships with all of these preinstalled** (and the raw-socket
+capability nmap needs) — so running scans via Docker needs nothing extra. Install the tools
+locally only if you want to run the web/TLS modules natively; **nmap alone** is enough for
+`port_scan`:
 
 ```bash
 sudo apt-get install -y nmap            # Linux (Debian/Ubuntu)
@@ -141,7 +148,6 @@ winget install Insecure.Nmap            # Windows (or: choco install nmap)
 On Windows you can instead run the installer from <https://nmap.org/download.html> (install
 the bundled **Npcap**). A SYN scan needs raw-socket privileges — run as Administrator on
 Windows, or as root / `setcap` on Linux; otherwise nmap falls back to a TCP connect scan.
-The Docker `worker` service comes with nmap preinstalled and the needed capability granted.
 
 Verify with `nmap --version`.
 
