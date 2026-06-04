@@ -27,6 +27,24 @@ services:
         condition: service_healthy
     command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
 
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.worker
+    environment:
+      # Same DB as the backend; the worker claims scans via SKIP LOCKED.
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-reconai}:${POSTGRES_PASSWORD:-reconai}@db:5432/${POSTGRES_DB:-reconai}
+    # nmap SYN/version scans need raw sockets.
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    depends_on:
+      db:
+        condition: service_healthy
+      backend:
+        # Let the backend run "alembic upgrade head" before the worker queries.
+        condition: service_started
+
   frontend:
     build: ./frontend
     ports:
