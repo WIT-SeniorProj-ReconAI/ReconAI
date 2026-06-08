@@ -119,6 +119,31 @@ Open a psql shell inside the container:
 docker compose exec db psql -U reconai -d reconai
 ```
 
+## Web UI & API
+
+A deliberately minimal slice to register a target, queue a scan, and read back the raw
+per-module output — a foundation to extend. `docker compose up` runs the whole stack (db,
+backend, **worker**, frontend); open the UI at <http://localhost:5173>. Register a target,
+click **Scan**, and the queued scan's raw results appear as the worker completes it.
+
+The API (backend at <http://localhost:8000>, interactive docs at `/docs`):
+
+| Method & path | Purpose |
+|---------------|---------|
+| `POST /api/targets` | Register a host (`host`, `auth_proof`) as a scan target |
+| `GET /api/targets` | List registered targets |
+| `POST /api/scans` | Queue a scan (`target_id`) — the worker picks it up |
+| `GET /api/scans` | List scans with status |
+| `GET /api/scans/{id}` | One scan |
+| `GET /api/scans/{id}/results` | Raw per-module output for a scan |
+
+> **No auth yet.** Authentication (JWT + per-target ownership, design doc §2) isn't built
+> yet, so the API runs as a single placeholder user — see `backend/app/api/deps.py`. This is
+> the seam to replace when the login flow lands.
+
+Queued scans are only processed while the **worker** is running (it's part of
+`docker compose up`; for native dev see [docs/scanning.md](docs/scanning.md)).
+
 ## Scanning engine
 
 A **modular reconnaissance pipeline**: each recon step is a self-contained module (a thin
