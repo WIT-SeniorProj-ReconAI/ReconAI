@@ -1,0 +1,27 @@
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+# Scanner binaries the recon modules wrap. nmap needs CAP_NET_RAW for SYN scans
+# (granted in compose); whatweb and nikto back the web modules. nikto isn't in
+# Debian's repos, so it's installed from source with a small wrapper on PATH.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        nmap whatweb perl libnet-ssleay-perl libjson-perl libxml-writer-perl \
+        ca-certificates git \
+    && git clone --depth 1 https://github.com/sullo/nikto.git /opt/nikto \
+    && printf '#!/bin/sh\nexec perl /opt/nikto/program/nikto.pl "$@"\n' > /usr/local/bin/nikto \
+    && chmod +x /usr/local/bin/nikto \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Install dependencies first for better layer caching. The "worker" extra adds
+# Python-based scanner tools (sslyze) invoked as subprocesses by the modules.
+COPY pyproject.toml ./
+RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir ".[worker]"
+
+COPY . .
+
+CMD ["python", "-m", "app.worker.worker"]

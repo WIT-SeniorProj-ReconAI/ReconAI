@@ -27,12 +27,50 @@ services:
         condition: service_healthy
     command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
 
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.worker
+    environment:
+      # Same DB as the backend; the worker claims scans via SKIP LOCKED.
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-reconai}:${POSTGRES_PASSWORD:-reconai}@db:5432/${POSTGRES_DB:-reconai}
+    # nmap SYN/version scans need raw sockets.
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    depends_on:
+      db:
+        condition: service_healthy
+      backend:
+        # Let the backend run "alembic upgrade head" before the worker queries.
+        condition: service_started
+
   frontend:
     build: ./frontend
     ports:
       - "5173:5173"
     depends_on:
       - backend
+
+  # Authorized scan targets for testing the modules. Not part of the normal
+  # stack — start them explicitly with the "test" profile, e.g.
+  #   docker compose --profile test up -d juiceshop tls-target
+  # The worker reaches them on the compose network by service name.
+
+  # Intentionally-vulnerable web app for the web modules (http://juiceshop:3000).
+  juiceshop:
+    image: bkimminich/juice-shop
+    profiles: ["test"]
+    ports:
+      - "3000:3000"
+
+  # HTTPS server with a self-signed cert and deprecated TLS versions enabled,
+  # for the tls module (https://tls-target:443).
+  tls-target:
+    build: ./docker/tls-target
+    profiles: ["test"]
+    ports:
+      - "8443:443"
 
 volumes:
   reconai_pgdata:

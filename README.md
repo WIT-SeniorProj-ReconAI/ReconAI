@@ -7,8 +7,9 @@ plain-English vulnerability report.
 > **Authorization only.** ReconAI is designed to scan only targets that have been
 > pre-registered with explicit proof of authorization.
 
-This repo is the **initial project template** — structure, the database models, and a
-runnable skeleton. The scanning engine, LLM analysis, and report generator come later.
+This repo contains the project structure, the database models, a runnable skeleton, and
+the **modular scanning engine** (see [Scanning engine](#scanning-engine)). The LLM
+analysis layer and report generator come later.
 
 ## Stack
 
@@ -117,3 +118,41 @@ Open a psql shell inside the container:
 ```bash
 docker compose exec db psql -U reconai -d reconai
 ```
+
+## Scanning engine
+
+A **modular reconnaissance pipeline**: each recon step is a self-contained module (a thin
+wrapper around a battle-tested tool) that emits findings against one normalized JSON
+schema. A worker pulls queued scans from PostgreSQL and runs the pipeline. The code lives
+in `backend/app/scanning/` (engine) and `backend/app/worker/` (job runner).
+
+> **Authorization only.** Only scan hosts you own or are explicitly authorized to scan.
+
+### Scanner tools
+
+The modules shell out to real scanner binaries; a module whose tool is missing is skipped
+gracefully, so the pipeline still runs. The current modules use **nmap** (`port_scan`),
+**WhatWeb** (`web_fingerprint`), **Nikto** (`web_vuln`), and **sslyze** (`tls`); `dns` uses
+the bundled `dnspython`.
+
+The **Docker `worker` image ships with all of these preinstalled** (and the raw-socket
+capability nmap needs) — so running scans via Docker needs nothing extra. Install the tools
+locally only if you want to run the web/TLS modules natively; **nmap alone** is enough for
+`port_scan`:
+
+```bash
+sudo apt-get install -y nmap            # Linux (Debian/Ubuntu)
+winget install Insecure.Nmap            # Windows (or: choco install nmap)
+```
+
+On Windows you can instead run the installer from <https://nmap.org/download.html> (install
+the bundled **Npcap**). A SYN scan needs raw-socket privileges — run as Administrator on
+Windows, or as root / `setcap` on Linux; otherwise nmap falls back to a TCP connect scan.
+
+Verify with `nmap --version`.
+
+### Running & testing
+
+See **[docs/scanning.md](docs/scanning.md)** for how to run a scan (the dev CLI and the
+worker, native and via Docker) and how to run the tests. For the engine's architecture and
+how to add a new module, see **[docs/scanning-architecture.md](docs/scanning-architecture.md)**.
