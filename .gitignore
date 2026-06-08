@@ -17,6 +17,7 @@ htmlcov/
 # ---- Node / frontend ----
 node_modules/
 frontend/dist/
+*.tsbuildinfo
 *.local
 
 # ---- Env / secrets ----
