@@ -20,6 +20,8 @@ services:
     environment:
       # Inside the compose network the DB host is "db", not localhost.
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-reconai}:${POSTGRES_PASSWORD:-reconai}@db:5432/${POSTGRES_DB:-reconai}
+      # Passed through from the root .env (compose auto-loads it for substitution).
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
     ports:
       - "8000:8000"
     depends_on:
