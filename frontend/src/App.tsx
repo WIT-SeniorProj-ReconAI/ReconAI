@@ -584,13 +584,18 @@ export default function App() {
                 {analysis.report.attack_chains.length > 0 && (
                   <div>
                     <h3 className="text-sm font-semibold">Attack chains</h3>
-                    <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-gray-700">
+                    {/* Each chain is its own block — no outer bullet list, so the model's
+                        own Markdown (numbered steps, etc.) renders without double markers. */}
+                    <div className="mt-1 space-y-2">
                       {analysis.report.attack_chains.map((c, i) => (
-                        <li key={i}>
-                          <Markdown className="inline">{c}</Markdown>
-                        </li>
+                        <div
+                          key={i}
+                          className="border-l-2 border-gray-200 pl-3 text-sm text-gray-700"
+                        >
+                          <Markdown>{c}</Markdown>
+                        </div>
                       ))}
-                    </ul>
+                    </div>
                   </div>
                 )}
               </div>
