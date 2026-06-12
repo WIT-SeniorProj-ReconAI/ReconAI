@@ -14,6 +14,9 @@ from dataclasses import dataclass, field
 # Ports commonly serving HTTP/HTTPS even when nmap can't name the service.
 _HTTP_PORTS = {80, 8080, 8000, 8888}
 _HTTPS_PORTS = {443, 8443}
+# SMB (file sharing) and SSH ports, by convention.
+_SMB_PORTS = {139, 445}
+_SSH_PORTS = {22}
 
 
 def is_domain(host: str) -> bool:
@@ -55,6 +58,20 @@ class OpenPort:
         return "https" in svc or "ssl" in svc or "tls" in svc or self.port in _HTTPS_PORTS
 
     @property
+    def is_smb(self) -> bool:
+        svc = (self.service or "").lower()
+        return (
+            self.port in _SMB_PORTS
+            or "microsoft-ds" in svc
+            or "netbios-ssn" in svc
+            or "smb" in svc
+        )
+
+    @property
+    def is_ssh(self) -> bool:
+        return self.port in _SSH_PORTS or (self.service or "").lower().startswith("ssh")
+
+    @property
     def scheme(self) -> str:
         return "https" if self.is_tls else "http"
 
@@ -81,3 +98,9 @@ class ScanContext:
 
     def tls_ports(self) -> list[OpenPort]:
         return [p for p in self.open_ports if p.is_tls]
+
+    def smb_ports(self) -> list[OpenPort]:
+        return [p for p in self.open_ports if p.is_smb]
+
+    def ssh_ports(self) -> list[OpenPort]:
+        return [p for p in self.open_ports if p.is_ssh]

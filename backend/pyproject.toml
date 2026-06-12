@@ -12,6 +12,7 @@ dependencies = [
     "pydantic-settings>=2.7",
     "dnspython>=2.6",
     "openai>=1.40",
+    "httpx>=0.28",
 ]
 
 [project.optional-dependencies]
