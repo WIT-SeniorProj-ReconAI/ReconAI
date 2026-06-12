@@ -14,9 +14,13 @@ The modules that run for a given target:
 |--------|------|-----------|
 | `port_scan` | nmap | always (the anchor — discovers open ports/services) |
 | `dns` | dnspython | target is a domain |
+| `subdomain` | crt.sh (httpx) | target is a domain (passive cert-transparency enumeration) |
+| `email_security` | dnspython | target is a domain (SPF/DMARC/DKIM posture) |
 | `web_fingerprint` | WhatWeb | an HTTP(S) port was found |
 | `web_vuln` | Nikto | an HTTP(S) port was found |
 | `tls` | sslyze | a TLS port was found |
+| `ssh` | nmap NSE | an SSH port (22) was found (KEX/cipher/MAC/host-key audit) |
+| `smb` | nmap NSE | an SMB port (139/445) was found (dialects, signing, OS info) |
 
 > **Authorization only.** Only scan hosts you own or are explicitly authorized to scan.
 > `scanme.nmap.org` is provided by the Nmap project for testing and is used below.
@@ -65,9 +69,10 @@ docker compose up worker        # add --build the first time / after dep changes
 
 ### Enqueue a test scan
 
-There's no scan-submission API endpoint yet (that arrives with the frontend/API phase), so
-feed the worker a job by inserting one row. Open a psql shell
-(`docker compose exec db psql -U reconai -d reconai`) and run:
+The normal path is the API/UI — register a target and click **Scan** in the web UI, or
+`POST /api/targets` then `POST /api/scans` (see [Web UI & API](../README.md#web-ui--api)).
+For a quick DB-only test without the API, you can also feed the worker a job by inserting one
+row. Open a psql shell (`docker compose exec db psql -U reconai -d reconai`) and run:
 
 ```sql
 -- Creates a demo user, an authorized target, and a queued scan in one shot.
