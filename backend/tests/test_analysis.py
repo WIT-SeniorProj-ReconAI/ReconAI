@@ -1,0 +1,60 @@
+"""Tests for the analysis PoC's lenient parsing — no network/model calls."""
+
+from __future__ import annotations
+
+from app.analysis.schema import AnalysisFinding, AnalysisReport
+from app.analysis.service import _cited_cves, _parse_report
+
+
+def test_attack_chains_string_is_coerced_to_list() -> None:
+    report = AnalysisReport.model_validate({"summary": "s", "attack_chains": "one chain"})
+    assert report.attack_chains == ["one chain"]
+
+
+def test_finding_nonstring_fields_are_stringified() -> None:
+    report = AnalysisReport.model_validate(
+        {
+            "summary": "s",
+            "findings": [{"title": "t", "severity": "high", "evidence": {"k": "v"}}],
+        }
+    )
+    assert len(report.findings) == 1
+    evidence = report.findings[0].evidence
+    assert isinstance(evidence, str) and "k" in evidence
+
+
+def test_null_findings_becomes_empty_list() -> None:
+    report = AnalysisReport.model_validate({"summary": "s", "findings": None})
+    assert report.findings == []
+
+
+def test_parse_report_extracts_json_from_prose() -> None:
+    body = '{"summary": "hi", "findings": [], "attack_chains": []}'
+    content = f"Here is the report:\n```json\n{body}\n```"
+    report, error = _parse_report(content)
+    assert error is None
+    assert report is not None and report.summary == "hi"
+
+
+def test_parse_report_rejects_non_json() -> None:
+    report, error = _parse_report("not json at all")
+    assert report is None and error
+
+
+def test_cve_field_coerces_string_to_list() -> None:
+    finding = AnalysisFinding.model_validate({"title": "t", "cves": "CVE-2021-44224"})
+    assert finding.cves == ["CVE-2021-44224"]
+
+
+def test_cited_cves_dedupes_and_filters_garbage() -> None:
+    report = AnalysisReport.model_validate(
+        {
+            "summary": "s",
+            "findings": [
+                {"title": "a", "cves": ["CVE-2021-44224", "not-a-cve", "cve-2021-44224"]},
+                {"title": "b", "cves": ["CVE-2016-10009"]},
+            ],
+        }
+    )
+    # well-formed only, uppercased, de-duplicated, first-seen order
+    assert _cited_cves(report) == ["CVE-2021-44224", "CVE-2016-10009"]

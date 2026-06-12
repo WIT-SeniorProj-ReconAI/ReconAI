@@ -7,9 +7,10 @@ plain-English vulnerability report.
 > **Authorization only.** ReconAI is designed to scan only targets that have been
 > pre-registered with explicit proof of authorization.
 
-This repo contains the project structure, the database models, a runnable skeleton, and
-the **modular scanning engine** (see [Scanning engine](#scanning-engine)). The LLM
-analysis layer and report generator come later.
+This repo contains the project structure, the database models, a runnable skeleton, the
+**modular scanning engine** (see [Scanning engine](#scanning-engine)), and an
+**AI-analysis PoC** that turns raw scan output into a prioritized report via OpenRouter
+(see [Web UI & API](#web-ui--api)). The report generator comes later.
 
 ## Stack
 
@@ -136,10 +137,40 @@ The API (backend at <http://localhost:8000>, interactive docs at `/docs`):
 | `GET /api/scans` | List scans with status |
 | `GET /api/scans/{id}` | One scan |
 | `GET /api/scans/{id}/results` | Raw per-module output for a scan |
+| `GET /api/models` | Model menu for the analysis dropdown |
+| `POST /api/scans/{id}/analyze` | Run an AI analysis of a scan (`model`) |
 
 > **No auth yet.** Authentication (JWT + per-target ownership, design doc §2) isn't built
 > yet, so the API runs as a single placeholder user — see `backend/app/api/deps.py`. This is
 > the seam to replace when the login flow lands.
+
+### AI analysis (PoC)
+
+A first cut of the design doc's §3 analysis layer: it sends a completed scan's raw findings
+to a model and gets back a prioritized, plain-English report (summary, severity-ranked
+findings with remediations, CVEs, and attack chains). In the UI, select a scan, pick a model,
+and click **Run AI analysis**.
+
+**CVE lookup + validation (§4).** With "Look up CVEs" on, the model is given a `search_cves`
+tool backed by the live **NVD** and looks up real CVEs for the detected services. Either way,
+every CVE the model cites is then re-checked against the NVD — verified ones show **✓ NVD**,
+fabricated ones **✗ not in NVD** — so a hallucinated CVE id can't slip into a report. NVD
+rate-limits anonymous use (5 req/30s); set an optional `NVD_API_KEY` for headroom.
+
+Models are reached through **[OpenRouter](https://openrouter.ai)** (one OpenAI-compatible
+API for many models), so swapping models is just changing a string — handy for comparing
+them. Set a key to enable it:
+
+```bash
+# in .env (root) — get one at https://openrouter.ai/keys
+OPENROUTER_API_KEY=sk-or-...
+```
+
+Without a key the rest of the app works and `/analyze` returns 503. The model menu lives in
+`backend/app/api/analysis.py`; the prompt (a senior-pentester role with a strict
+"never fabricate CVEs" rule and a fixed JSON shape) is in `backend/app/analysis/prompt.py`.
+The response is intentionally lenient-parsed so a single model's shape quirk doesn't sink
+the report. This is a PoC — analyses aren't persisted yet.
 
 Queued scans are only processed while the **worker** is running (it's part of
 `docker compose up`; for native dev see [docs/scanning.md](docs/scanning.md)).

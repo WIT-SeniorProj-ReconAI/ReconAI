@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import scans, targets
+from app.api import analysis, scans, targets
 from app.api.deps import get_default_user
 from app.core.config import settings
 from app.core.db import SessionLocal
@@ -38,6 +38,7 @@ app.add_middleware(
 
 app.include_router(targets.router)
 app.include_router(scans.router)
+app.include_router(analysis.router)
 
 
 @app.get("/health")
