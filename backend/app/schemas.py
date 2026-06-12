@@ -38,6 +38,10 @@ class ScanOut(BaseModel):
     status: str
     started_at: datetime | None
     completed_at: datetime | None
+    # Live progress + AI-analysis lifecycle (see app/models/scan.py).
+    modules_total: int | None = None
+    modules_done: int = 0
+    analysis_status: str = "none"
 
 
 class ScanResultOut(BaseModel):

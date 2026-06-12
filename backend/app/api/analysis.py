@@ -1,29 +1,26 @@
-"""AI analysis endpoints (PoC): list models, analyze a scan."""
+"""AI analysis endpoints (PoC): list models, analyze a scan (blocking + streaming)."""
 
 from __future__ import annotations
 
+import json
 import uuid
+from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, HTTPException, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy import select
 
+from app.analysis.catalog import MODEL_OPTIONS
+from app.analysis.persist import claim_analysis, set_analysis_status
 from app.analysis.schema import AnalyzeRequest, AnalyzeResponse, ModelOption
-from app.analysis.service import analyze_scan
+from app.analysis.service import analyze_scan, analyze_scan_stream
 from app.api.deps import SessionDep
 from app.core.config import settings
+from app.core.db import SessionLocal
+from app.models.report import Report
+from app.models.scan import Scan
 
 router = APIRouter(prefix="/api", tags=["analysis"])
-
-# A small curated menu of OpenRouter model ids for the UI dropdown. Any other
-# OpenRouter model id can also be POSTed directly.
-MODEL_OPTIONS = [
-    ModelOption(id="deepseek/deepseek-v4-pro", label="Deepseek V4 Pro"),
-    ModelOption(id="openai/gpt-4o-mini", label="GPT-4o mini"),
-    ModelOption(id="qwen/qwen3.7-plus", label="Qwen 3.7 Plus"),
-    ModelOption(id="qwen/qwen3.6-27b", label="Qwen 3.6 27B"),
-    ModelOption(id="deepseek/deepseek-v4-flash", label="Deepseek V4 Flash"),
-    ModelOption(id="anthropic/claude-opus-4.8", label="Claude Opus 4.8"),
-
-]
 
 
 @router.get("/models", response_model=list[ModelOption])
@@ -44,3 +41,67 @@ async def analyze(
     if response is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "scan not found")
     return response
+
+
+@router.get("/scans/{scan_id}/analysis")
+async def get_analysis(scan_id: uuid.UUID, session: SessionDep) -> dict:
+    """The persisted analysis for a scan (if any) plus its analysis lifecycle state.
+
+    Lets the UI render a stored report on load/refresh without re-running the model.
+    """
+    scan = await session.get(Scan, scan_id)
+    if scan is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "scan not found")
+    report = (
+        await session.execute(select(Report).where(Report.scan_id == scan_id))
+    ).scalar_one_or_none()
+    return {
+        "analysis_status": scan.analysis_status,
+        "analysis": report.summary if report is not None else None,
+    }
+
+
+def _sse(event: dict) -> str:
+    return f"data: {json.dumps(event)}\n\n"
+
+
+@router.get("/scans/{scan_id}/analyze/stream")
+async def analyze_stream(
+    scan_id: uuid.UUID, model: str, lookup_cves: bool = True, force: bool = False
+) -> StreamingResponse:
+    """Run the analysis live, streaming model tokens over Server-Sent Events.
+
+    Atomically claims the analysis first (409 if it's already running/done, unless
+    ``force`` re-runs it), so the model runs at most once per scan across this
+    stream and the worker backstop. SSE events: ``status``, ``token``, ``done``,
+    ``error`` (see ``analyze_scan_stream``).
+    """
+    if not settings.openrouter_api_key:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "OpenRouter API key not configured (set OPENROUTER_API_KEY).",
+        )
+    async with SessionLocal() as session, session.begin():
+        if await session.get(Scan, scan_id) is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "scan not found")
+        if force:
+            await set_analysis_status(session, scan_id, "none")
+        if not await claim_analysis(session, scan_id):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "analysis already running or completed"
+            )
+
+    async def event_stream() -> AsyncIterator[str]:
+        try:
+            async for event in analyze_scan_stream(scan_id, model, lookup_cves):
+                yield _sse(event)
+        except Exception as exc:  # noqa: BLE001 — don't leave the claim stuck on a crash
+            async with SessionLocal() as session, session.begin():
+                await set_analysis_status(session, scan_id, "failed")
+            yield _sse({"type": "error", "error": str(exc)})
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

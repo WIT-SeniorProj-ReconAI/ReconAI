@@ -9,12 +9,13 @@ Falls back to a plain completion if the model doesn't support tool calling.
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from typing import Any, cast
 
 from openai.types.chat import ChatCompletionMessageParam, ChatCompletionToolParam
 
 from app.analysis.cve import search_cves
-from app.analysis.openrouter import build_client
+from app.analysis.openrouter import USAGE_ACCOUNTING, build_client, usage_to_dict
 
 CVE_TOOL: ChatCompletionToolParam = {
     "type": "function",
@@ -43,7 +44,7 @@ def _add_usage(total: dict[str, Any] | None, more: dict[str, Any] | None) -> dic
         return total
     if total is None:
         return dict(more)
-    for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+    for key in ("prompt_tokens", "completion_tokens", "total_tokens", "cost"):
         a, b = total.get(key), more.get(key)
         if isinstance(a, int | float) and isinstance(b, int | float):
             total[key] = a + b
@@ -67,11 +68,15 @@ async def analyze_with_cve_lookup(
         try:
             if use_tools:
                 resp = await client.chat.completions.create(
-                    model=model, messages=messages, tools=[CVE_TOOL], temperature=0.2
+                    model=model,
+                    messages=messages,
+                    tools=[CVE_TOOL],
+                    temperature=0.2,
+                    extra_body=USAGE_ACCOUNTING,
                 )
             else:
                 resp = await client.chat.completions.create(
-                    model=model, messages=messages, temperature=0.2
+                    model=model, messages=messages, temperature=0.2, extra_body=USAGE_ACCOUNTING
                 )
         except Exception:  # noqa: BLE001 — model may reject tools; retry without them
             if use_tools:
@@ -80,7 +85,7 @@ async def analyze_with_cve_lookup(
             raise
 
         message = resp.choices[0].message
-        usage = _add_usage(usage, resp.usage.model_dump() if resp.usage else None)
+        usage = _add_usage(usage, usage_to_dict(resp.usage))
 
         tool_calls = message.tool_calls if use_tools else None
         if not tool_calls:
@@ -128,7 +133,134 @@ async def analyze_with_cve_lookup(
 
     # Out of rounds — one final answer without tools.
     resp = await client.chat.completions.create(
-        model=model, messages=messages, temperature=0.2
+        model=model, messages=messages, temperature=0.2, extra_body=USAGE_ACCOUNTING
     )
-    usage = _add_usage(usage, resp.usage.model_dump() if resp.usage else None)
+    usage = _add_usage(usage, usage_to_dict(resp.usage))
     return resp.choices[0].message.content or "", usage, queries
+
+
+async def stream_analysis(
+    model: str, system: str, user: str, *, use_cve_tool: bool
+) -> AsyncIterator[dict[str, Any]]:
+    """Streaming variant of the analysis, yielding events as the model works.
+
+    Same agentic CVE loop as :func:`analyze_with_cve_lookup`, but every model turn
+    is streamed so the UI can show generation live. Yields:
+
+    - ``{"type": "token", "text": ...}`` — a chunk of generated text.
+    - ``{"type": "query", "query": ...}`` — a CVE search the model requested.
+    - ``{"type": "final", "content": ..., "usage": ..., "queries": [...]}`` — once,
+      at the end, with the full assembled answer.
+
+    When ``use_cve_tool`` is False (or the model rejects tools) it's just a single
+    streamed completion with no tool rounds.
+    """
+    client = build_client()
+    messages: list[ChatCompletionMessageParam] = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]
+    usage: dict[str, Any] | None = None
+    queries: list[str] = []
+    use_tools = use_cve_tool
+
+    for _ in range(MAX_ROUNDS):
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "temperature": 0.2,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            "extra_body": USAGE_ACCOUNTING,
+        }
+        if use_tools:
+            kwargs["tools"] = [CVE_TOOL]
+        try:
+            stream = await client.chat.completions.create(**kwargs)
+        except Exception:  # noqa: BLE001 — model may reject tools/streaming; retry plain
+            if use_tools:
+                use_tools = False
+                continue
+            raise
+
+        content_parts: list[str] = []
+        # Tool calls arrive as deltas keyed by index; accumulate id/name/args.
+        tool_acc: dict[int, dict[str, str]] = {}
+        async for chunk in stream:
+            if chunk.usage is not None:
+                usage = _add_usage(usage, usage_to_dict(chunk.usage))
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            if delta is None:
+                continue
+            if delta.content:
+                content_parts.append(delta.content)
+                yield {"type": "token", "text": delta.content}
+            for tcd in delta.tool_calls or []:
+                slot = tool_acc.setdefault(tcd.index, {"id": "", "name": "", "args": ""})
+                if tcd.id:
+                    slot["id"] = tcd.id
+                if tcd.function and tcd.function.name:
+                    slot["name"] += tcd.function.name
+                if tcd.function and tcd.function.arguments:
+                    slot["args"] += tcd.function.arguments
+
+        content = "".join(content_parts)
+        if use_tools and tool_acc:
+            messages.append(
+                cast(
+                    ChatCompletionMessageParam,
+                    {
+                        "role": "assistant",
+                        "content": content,
+                        "tool_calls": [
+                            {
+                                "id": s["id"],
+                                "type": "function",
+                                "function": {"name": s["name"], "arguments": s["args"]},
+                            }
+                            for s in tool_acc.values()
+                        ],
+                    },
+                )
+            )
+            for s in tool_acc.values():
+                try:
+                    args = json.loads(s["args"] or "{}")
+                except json.JSONDecodeError:
+                    args = {}
+                query = str(args.get("query", "")).strip()
+                if query:
+                    queries.append(query)
+                    yield {"type": "query", "query": query}
+                results = await search_cves(query) if query else []
+                messages.append(
+                    cast(
+                        ChatCompletionMessageParam,
+                        {"role": "tool", "tool_call_id": s["id"], "content": json.dumps(results)},
+                    )
+                )
+            continue
+
+        yield {"type": "final", "content": content, "usage": usage, "queries": queries}
+        return
+
+    # Out of rounds — one final streamed answer without tools.
+    final_parts: list[str] = []
+    stream = await client.chat.completions.create(
+        model=model,
+        messages=messages,
+        temperature=0.2,
+        stream=True,
+        stream_options={"include_usage": True},
+        extra_body=USAGE_ACCOUNTING,
+    )
+    async for chunk in stream:
+        if chunk.usage is not None:
+            usage = _add_usage(usage, usage_to_dict(chunk.usage))
+        if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
+            text = chunk.choices[0].delta.content
+            final_parts.append(text)
+            yield {"type": "token", "text": text}
+    yield {"type": "final", "content": "".join(final_parts), "usage": usage, "queries": queries}

@@ -102,6 +102,8 @@ class CveCheck(BaseModel):
     severity: str | None = None
     summary: str | None = None
     url: str | None = None
+    # In the CISA KEV catalog → actively exploited in the wild (board #11).
+    in_kev: bool = False
 
 
 class AnalyzeRequest(BaseModel):
@@ -116,6 +118,9 @@ class AnalyzeResponse(BaseModel):
     model: str
     latency_ms: int
     usage: dict[str, Any] | None = None
+    # Estimated USD cost of the model calls for this scan, when the provider
+    # reports it (board #18). Token counts live in ``usage``.
+    cost_usd: float | None = None
     report: AnalysisReport | None = None
     cve_checks: list[CveCheck] = Field(default_factory=list[CveCheck])
     cve_queries: list[str] = Field(default_factory=list[str])

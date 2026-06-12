@@ -10,6 +10,7 @@ module can't sink the whole scan. Modules cooperate through the shared
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
 
 from app.scanning.base import ScanModule
 from app.scanning.context import ScanContext
@@ -49,17 +50,27 @@ def order_modules(modules: list[ScanModule]) -> list[ScanModule]:
     return ordered
 
 
-async def run_pipeline(
+async def iter_pipeline(
     ctx: ScanContext, modules: list[ScanModule]
-) -> list[tuple[str, ModuleResult]]:
-    """Run the applicable modules in dependency order against ``ctx``.
+) -> AsyncIterator[tuple[str, ModuleResult, int, int]]:
+    """Yield ``(module_name, result, done, total)`` as each applicable module finishes.
 
-    Returns ``(module_name, result)`` pairs for every module that ran. A module
-    that raises is recorded with a ``status`` of ``"skipped"`` (tool missing) or
-    ``"error"`` in its ``raw_output`` rather than aborting the pipeline.
+    Lets the caller persist results incrementally (one ``scan_result`` row at a
+    time) and drive a progress bar, instead of waiting for the whole pipeline.
+    Ordering, ``applies_to`` gating, and per-module failure isolation match
+    :func:`run_pipeline`: a module that raises is yielded with a ``"skipped"``
+    (tool missing) or ``"error"`` ``raw_output`` rather than aborting the run.
+
+    ``total`` can't be known up front because a module's ``applies_to`` may depend
+    on what an earlier module discovered (web/TLS modules only apply once
+    ``port_scan`` finds the ports). So it's re-estimated after each module as
+    ``done`` + the modules still ahead that currently apply. The context only
+    gains information as upstream modules run, so this is always ``>= done`` and
+    converges to the exact count by the final module.
     """
-    results: list[tuple[str, ModuleResult]] = []
-    for module in order_modules(modules):
+    ordered = order_modules(modules)
+    done = 0
+    for i, module in enumerate(ordered):
         if not module.applies_to(ctx):
             logger.debug("skipping %s: does not apply to target", module.name)
             continue
@@ -77,5 +88,17 @@ async def run_pipeline(
                     "error_type": type(exc).__name__,
                 }
             )
-        results.append((module.name, result))
-    return results
+        done += 1
+        ahead = sum(1 for m in ordered[i + 1 :] if m.applies_to(ctx))
+        yield module.name, result, done, done + ahead
+
+
+async def run_pipeline(
+    ctx: ScanContext, modules: list[ScanModule]
+) -> list[tuple[str, ModuleResult]]:
+    """Run the applicable modules in dependency order, collecting all results.
+
+    Thin collector over :func:`iter_pipeline` for callers (and tests) that want
+    the full list at once.
+    """
+    return [(name, result) async for name, result, _done, _total in iter_pipeline(ctx, modules)]

@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  analyzeScan,
   createScan,
   createTarget,
+  getAnalysis,
   getScanResults,
   listModels,
   listScans,
   listTargets,
+  streamAnalysis,
   type AnalyzeResponse,
   type CveCheck,
   type ModelOption,
@@ -39,6 +40,56 @@ function Badge({ text, colors }: { text: string; colors: Record<string, string> 
   return <span className={`rounded px-2 py-0.5 text-xs font-medium ${cls}`}>{text}</span>;
 }
 
+// A small spinning sunburst shown while the model is working (gathering info,
+// searching CVEs, generating). Opacity ramps around the ring for a comet trail.
+function ThinkingIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={`h-4 w-4 shrink-0 animate-spin [animation-duration:2.5s] ${className}`}
+      aria-hidden="true"
+    >
+      {Array.from({ length: 8 }).map((_, i) => (
+        <rect
+          key={i}
+          x="11.1"
+          y="2.5"
+          width="1.8"
+          height="5.5"
+          rx="0.9"
+          fill="currentColor"
+          opacity={(i + 1) / 8}
+          transform={`rotate(${i * 45} 12 12)`}
+        />
+      ))}
+    </svg>
+  );
+}
+
+// Module-completion progress for a running scan. Indeterminate until the worker
+// has recorded modules_total, then a determinate done/total bar.
+function ScanProgress({ scan }: { scan: Scan }) {
+  if (scan.status !== "running" && scan.status !== "queued") return null;
+  const total = scan.modules_total ?? 0;
+  const done = scan.modules_done;
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+  return (
+    <div className="mt-1">
+      <div className="h-1.5 w-full overflow-hidden rounded bg-gray-200">
+        <div
+          className={`h-full bg-blue-500 transition-all duration-500 ${
+            total === 0 ? "w-1/3 animate-pulse" : ""
+          }`}
+          style={total > 0 ? { width: `${pct}%` } : undefined}
+        />
+      </div>
+      <p className="mt-0.5 text-[11px] text-gray-400">
+        {total > 0 ? `${done}/${total} modules` : "starting…"}
+      </p>
+    </div>
+  );
+}
+
 function CveBadge({ cve, check }: { cve: string; check: CveCheck | undefined }) {
   const v = check?.verified;
   const cls =
@@ -49,15 +100,25 @@ function CveBadge({ cve, check }: { cve: string; check: CveCheck | undefined }) 
         : "border-gray-300 bg-gray-100 text-gray-600";
   const mark = v === true ? "✓ NVD" : v === false ? "✗ not in NVD" : "?";
   return (
-    <a
-      href={check?.url ?? `https://nvd.nist.gov/vuln/detail/${cve}`}
-      target="_blank"
-      rel="noreferrer"
-      title={check?.summary ?? ""}
-      className={`rounded border px-1.5 py-0.5 font-mono text-xs ${cls}`}
-    >
-      {cve} {mark}
-    </a>
+    <span className="inline-flex items-center gap-1">
+      <a
+        href={check?.url ?? `https://nvd.nist.gov/vuln/detail/${cve}`}
+        target="_blank"
+        rel="noreferrer"
+        title={check?.summary ?? ""}
+        className={`rounded border px-1.5 py-0.5 font-mono text-xs ${cls}`}
+      >
+        {cve} {mark}
+      </a>
+      {check?.in_kev && (
+        <span
+          title="In the CISA KEV catalog — actively exploited in the wild"
+          className="rounded border border-red-400 bg-red-600 px-1.5 py-0.5 text-xs font-semibold text-white"
+        >
+          ⚡ KEV
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -75,21 +136,46 @@ export default function App() {
   const [lookupCves, setLookupCves] = useState(true);
   const [analysis, setAnalysis] = useState<AnalyzeResponse | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
+  const [streamText, setStreamText] = useState("");
+  const [streamStatus, setStreamStatus] = useState<string | null>(null);
 
-  const refresh = useCallback(async () => {
+  // Stream lifecycle bookkeeping (refs so the polling effect doesn't re-fire actions).
+  const streamAbortRef = useRef<(() => void) | null>(null);
+  const autoStartedRef = useRef<string | null>(null); // scan we auto-started a stream for
+  const loadedDoneRef = useRef<string | null>(null); // scan whose persisted analysis we loaded
+  const streamBoxRef = useRef<HTMLPreElement>(null); // live-output panel, kept scrolled to bottom
+
+  const refresh = useCallback(async (): Promise<Scan[]> => {
     try {
       const [t, s] = await Promise.all([listTargets(), listScans()]);
       setTargets(t);
       setScans(s);
+      return s;
     } catch {
       setError("Cannot reach the API at http://localhost:8000 — is the backend running?");
+      return [];
     }
   }, []);
 
+  // Poll fast while any scan is mid-flight (so the progress bar / results feel
+  // live), and back off when everything's idle.
   useEffect(() => {
-    refresh();
-    const id = setInterval(refresh, 4000);
-    return () => clearInterval(id);
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      const s = await refresh();
+      if (!active) return;
+      const busy = s.some(
+        (x) =>
+          x.status === "queued" || x.status === "running" || x.analysis_status === "running",
+      );
+      timer = setTimeout(tick, busy ? 1500 : 4000);
+    };
+    tick();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [refresh]);
 
   useEffect(() => {
@@ -103,14 +189,21 @@ export default function App() {
 
   useEffect(() => {
     if (!selectedScan) return;
+    // Switching scans: drop any in-flight analysis stream and reset its UI.
+    streamAbortRef.current?.();
+    streamAbortRef.current = null;
     setAnalysis(null);
+    setStreamText("");
+    setStreamStatus(null);
+    setAnalyzing(false);
+    setResults([]);
     let active = true;
     const load = () =>
       getScanResults(selectedScan)
         .then((r) => active && setResults(r))
         .catch(() => undefined);
     load();
-    const id = setInterval(load, 4000);
+    const id = setInterval(load, 2000);
     return () => {
       active = false;
       clearInterval(id);
@@ -141,28 +234,93 @@ export default function App() {
     }
   }
 
-  async function onAnalyze() {
-    if (!selectedScan || !model) return;
-    setAnalyzing(true);
-    setAnalysis(null);
-    try {
-      setAnalysis(await analyzeScan(selectedScan, model, lookupCves));
-    } catch (e) {
-      const detail =
-        (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-      setAnalysis({
+  const startStream = useCallback(
+    (scanId: string, opts: { force?: boolean } = {}) => {
+      if (!model) return;
+      streamAbortRef.current?.();
+      setAnalysis(null);
+      setStreamText("");
+      setStreamStatus("Connecting…");
+      setAnalyzing(true);
+      streamAbortRef.current = streamAnalysis(
+        scanId,
         model,
-        latency_ms: 0,
-        usage: null,
-        report: null,
-        cve_checks: [],
-        cve_queries: [],
-        error: detail ?? "Analysis request failed.",
-        raw: null,
-      });
-    } finally {
-      setAnalyzing(false);
+        lookupCves,
+        {
+          onToken: (t) => setStreamText((s) => s + t),
+          onStatus: (m) => setStreamStatus(m),
+          onDone: (resp) => {
+            setAnalysis(resp);
+            setAnalyzing(false);
+            setStreamStatus(null);
+            streamAbortRef.current = null;
+            loadedDoneRef.current = scanId; // already have it; don't re-fetch
+            refresh();
+          },
+          onError: (m) => {
+            setAnalyzing(false);
+            setStreamStatus(null);
+            streamAbortRef.current = null;
+            setAnalysis({
+              model,
+              latency_ms: 0,
+              usage: null,
+              cost_usd: null,
+              report: null,
+              cve_checks: [],
+              cve_queries: [],
+              error: m,
+              raw: null,
+            });
+          },
+        },
+        opts,
+      );
+    },
+    [model, lookupCves, refresh],
+  );
+
+  // Auto-trigger analysis when a scan finishes, and load persisted reports.
+  // Guarded by refs so the polling loop only acts once per scan/state.
+  useEffect(() => {
+    if (!selectedScan) return;
+    const sel = scans.find((s) => s.id === selectedScan);
+    if (!sel) return;
+
+    if (sel.analysis_status === "done") {
+      if (loadedDoneRef.current !== selectedScan) {
+        loadedDoneRef.current = selectedScan;
+        getAnalysis(selectedScan)
+          .then((st) => st.analysis && setAnalysis(st.analysis))
+          .catch(() => undefined);
+      }
+      return;
     }
+    if (
+      sel.status === "completed" &&
+      sel.analysis_status === "none" &&
+      model &&
+      autoStartedRef.current !== selectedScan
+    ) {
+      autoStartedRef.current = selectedScan;
+      startStream(selectedScan);
+    }
+  }, [selectedScan, scans, model, startStream]);
+
+  // Abort a live stream if the component unmounts.
+  useEffect(() => () => streamAbortRef.current?.(), []);
+
+  // Autoscroll the live output to the newest tokens as they stream in.
+  useEffect(() => {
+    const el = streamBoxRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [streamText, streamStatus]);
+
+  function onRerun() {
+    if (!selectedScan) return;
+    autoStartedRef.current = selectedScan;
+    loadedDoneRef.current = null;
+    startStream(selectedScan, { force: true });
   }
 
   const cveById = new Map(
@@ -243,15 +401,23 @@ export default function App() {
             <li
               key={s.id}
               onClick={() => setSelectedScan(s.id)}
-              className={`flex cursor-pointer items-center justify-between px-3 py-2 hover:bg-gray-50 ${
+              className={`cursor-pointer px-3 py-2 hover:bg-gray-50 ${
                 selectedScan === s.id ? "bg-gray-100" : ""
               }`}
             >
-              <span className="font-mono text-sm">{s.host}</span>
-              <div className="flex items-center gap-3">
-                <span className="font-mono text-xs text-gray-400">{s.id.slice(0, 8)}</span>
-                <Badge text={s.status} colors={STATUS_COLORS} />
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-sm">{s.host}</span>
+                <div className="flex items-center gap-3">
+                  {s.analysis_status === "done" && (
+                    <span title="AI analysis ready" className="text-xs text-indigo-500">
+                      ✦ AI
+                    </span>
+                  )}
+                  <span className="font-mono text-xs text-gray-400">{s.id.slice(0, 8)}</span>
+                  <Badge text={s.status} colors={STATUS_COLORS} />
+                </div>
               </div>
+              <ScanProgress scan={s} />
             </li>
           ))}
         </ul>
@@ -266,7 +432,10 @@ export default function App() {
 
           <div className="rounded border p-3">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-semibold">AI analysis</span>
+              <span className="flex items-center gap-1.5 text-sm font-semibold">
+                {analyzing && <ThinkingIcon className="text-indigo-500" />}
+                AI analysis
+              </span>
               <select
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
@@ -287,20 +456,40 @@ export default function App() {
                 Look up CVEs (NVD)
               </label>
               <button
-                onClick={onAnalyze}
+                onClick={onRerun}
                 disabled={analyzing || !model}
                 className="rounded bg-indigo-600 px-3 py-1 text-sm text-white hover:bg-indigo-500 disabled:opacity-50"
               >
-                {analyzing ? "Analyzing…" : "Run AI analysis"}
+                {analyzing ? "Generating…" : analysis ? "Re-run (live)" : "Run AI analysis"}
               </button>
               {analysis && !analysis.error && (
                 <span className="text-xs text-gray-400">
                   {analysis.model} · {analysis.latency_ms} ms
+                  {typeof analysis.usage?.total_tokens === "number" &&
+                    ` · ${analysis.usage.total_tokens} tok`}
+                  {typeof analysis.cost_usd === "number" &&
+                    ` · $${analysis.cost_usd.toFixed(4)}`}
                 </span>
               )}
             </div>
 
-            {analyzing && <p className="mt-3 text-sm text-gray-500">Asking the model…</p>}
+            {analyzing && (
+              <div className="mt-3">
+                {streamStatus && (
+                  <p className="mb-1 flex items-center gap-1.5 text-xs text-indigo-500">
+                    <ThinkingIcon />
+                    {streamStatus}
+                  </p>
+                )}
+                <pre
+                  ref={streamBoxRef}
+                  className="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-gray-900 p-3 font-mono text-xs leading-relaxed text-green-300"
+                >
+                  {streamText}
+                  <span className="animate-pulse">▋</span>
+                </pre>
+              </div>
+            )}
 
             {analysis?.error && (
               <div className="mt-3 rounded border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">
