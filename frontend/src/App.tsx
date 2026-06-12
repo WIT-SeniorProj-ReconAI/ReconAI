@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import {
   createScan,
   createTarget,
@@ -86,6 +88,32 @@ function ScanProgress({ scan }: { scan: Scan }) {
       <p className="mt-0.5 text-[11px] text-gray-400">
         {total > 0 ? `${done}/${total} modules` : "starting…"}
       </p>
+    </div>
+  );
+}
+
+// Renders the model's Markdown (bold, italics, inline code, lists, links) as rich text.
+// react-markdown escapes raw HTML and sanitizes URLs by default, so model output is safe.
+function Markdown({ children, className = "" }: { children: string; className?: string }) {
+  return (
+    <div className={`break-words ${className}`}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          a: (props) => (
+            <a {...props} target="_blank" rel="noreferrer" className="text-indigo-600 underline" />
+          ),
+          code: (props) => (
+            <code {...props} className="rounded bg-gray-200 px-1 py-0.5 font-mono text-[0.85em]" />
+          ),
+          ul: (props) => <ul {...props} className="my-1 list-disc space-y-0.5 pl-5" />,
+          ol: (props) => <ol {...props} className="my-1 list-decimal space-y-0.5 pl-5" />,
+          p: (props) => <p {...props} className="mb-1 last:mb-0" />,
+          strong: (props) => <strong {...props} className="font-semibold" />,
+        }}
+      >
+        {children}
+      </ReactMarkdown>
     </div>
   );
 }
@@ -503,7 +531,7 @@ export default function App() {
                   {analysis.report.overall_risk && (
                     <Badge text={analysis.report.overall_risk} colors={SEVERITY_COLORS} />
                   )}
-                  <p className="text-sm text-gray-700">{analysis.report.summary}</p>
+                  <Markdown className="text-sm text-gray-700">{analysis.report.summary}</Markdown>
                 </div>
 
                 {(analysis.cve_queries.length > 0 || analysis.cve_checks.length > 0) && (
@@ -528,12 +556,14 @@ export default function App() {
                         <span className="font-mono text-xs text-gray-500">{f.affected}</span>
                       )}
                     </div>
-                    {f.explanation && <p className="mt-2 text-sm text-gray-700">{f.explanation}</p>}
+                    {f.explanation && (
+                      <Markdown className="mt-2 text-sm text-gray-700">{f.explanation}</Markdown>
+                    )}
                     {f.remediation && (
-                      <p className="mt-1 text-sm">
-                        <span className="font-semibold text-gray-600">Fix: </span>
-                        {f.remediation}
-                      </p>
+                      <div className="mt-1 text-sm">
+                        <span className="font-semibold text-gray-600">Fix</span>
+                        <Markdown className="text-gray-700">{f.remediation}</Markdown>
+                      </div>
                     )}
                     {f.cves.length > 0 && (
                       <div className="mt-2 flex flex-wrap gap-1">
@@ -556,7 +586,9 @@ export default function App() {
                     <h3 className="text-sm font-semibold">Attack chains</h3>
                     <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-gray-700">
                       {analysis.report.attack_chains.map((c, i) => (
-                        <li key={i}>{c}</li>
+                        <li key={i}>
+                          <Markdown className="inline">{c}</Markdown>
+                        </li>
                       ))}
                     </ul>
                   </div>
