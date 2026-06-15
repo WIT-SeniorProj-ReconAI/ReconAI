@@ -36,6 +36,9 @@ services:
     environment:
       # Same DB as the backend; the worker claims scans via SKIP LOCKED.
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-reconai}:${POSTGRES_PASSWORD:-reconai}@db:5432/${POSTGRES_DB:-reconai}
+      # The worker auto-analyzes completed scans (backstop) and validates CVEs.
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      NVD_API_KEY: ${NVD_API_KEY:-}
     # nmap SYN/version scans need raw sockets.
     cap_add:
       - NET_RAW

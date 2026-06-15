@@ -11,6 +11,7 @@ import json
 import re
 import time
 import uuid
+from collections.abc import AsyncIterator
 from typing import Any
 
 from pydantic import ValidationError
@@ -18,15 +19,24 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.analysis.agent import analyze_with_cve_lookup
+from app.analysis.agent import analyze_with_cve_lookup, stream_analysis
 from app.analysis.cve import verify_cve
 from app.analysis.openrouter import complete
+from app.analysis.persist import persist_analysis, set_analysis_status
 from app.analysis.prompt import build_system_prompt, build_user_prompt
 from app.analysis.schema import AnalysisReport, AnalyzeResponse, CveCheck
+from app.core.db import SessionLocal
 from app.models.scan import Scan
 
 _CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.IGNORECASE)
 _MAX_CVE_CHECKS = 15
+
+
+def _cost(usage: dict[str, Any] | None) -> float | None:
+    """Pull the provider-reported USD cost out of a usage dict, if present (board #18)."""
+    if usage and isinstance(usage.get("cost"), int | float):
+        return float(usage["cost"])
+    return None
 
 
 def _parse_report(content: str) -> tuple[AnalysisReport | None, str | None]:
@@ -77,15 +87,20 @@ async def _validate_cves(report: AnalysisReport) -> list[CveCheck]:
                 severity=data.get("cvss_severity"),
                 summary=data.get("summary"),
                 url=data.get("url") or f"https://nvd.nist.gov/vuln/detail/{cve_id}",
+                in_kev=bool(data.get("in_kev")),
             )
         )
     return checks
 
 
-async def analyze_scan(
-    session: AsyncSession, scan_id: uuid.UUID, model: str, lookup_cves: bool = True
-) -> AnalyzeResponse | None:
-    """Run the analysis for one scan. Returns ``None`` if the scan doesn't exist."""
+async def _load_scan_and_findings(
+    session: AsyncSession, scan_id: uuid.UUID
+) -> tuple[Scan, list[Any]] | None:
+    """Load a scan with its target + results, flattening all module findings.
+
+    Shared by the blocking and streaming analysis paths. Returns ``None`` if the
+    scan doesn't exist.
+    """
     result = await session.execute(
         select(Scan)
         .where(Scan.id == scan_id)
@@ -94,10 +109,20 @@ async def analyze_scan(
     scan = result.scalar_one_or_none()
     if scan is None:
         return None
-
     findings: list[Any] = []
     for row in scan.results:
         findings.extend((row.raw_output or {}).get("findings") or [])
+    return scan, findings
+
+
+async def analyze_scan(
+    session: AsyncSession, scan_id: uuid.UUID, model: str, lookup_cves: bool = True
+) -> AnalyzeResponse | None:
+    """Run the analysis for one scan. Returns ``None`` if the scan doesn't exist."""
+    loaded = await _load_scan_and_findings(session, scan_id)
+    if loaded is None:
+        return None
+    scan, findings = loaded
 
     system_prompt = build_system_prompt(with_tools=lookup_cves)
     user_prompt = build_user_prompt(scan.target.host, findings)
@@ -125,9 +150,93 @@ async def analyze_scan(
         model=model,
         latency_ms=latency_ms,
         usage=usage,
+        cost_usd=_cost(usage),
         report=report,
         cve_checks=cve_checks,
         cve_queries=queries,
         error=error,
         raw=content if error else None,
     )
+
+
+async def analyze_scan_stream(
+    scan_id: uuid.UUID, model: str, lookup_cves: bool = True
+) -> AsyncIterator[dict[str, Any]]:
+    """Stream an analysis for one scan, persisting the result at the end.
+
+    Owns its own DB session (it outlives the request that started it). Yields UI
+    events — ``token`` (live generation), ``status`` (CVE search / validation
+    progress), and a final ``done`` carrying the full ``AnalyzeResponse`` — and
+    writes the report + ``analysis_status`` to the DB before the final event.
+
+    The caller (the SSE endpoint) is responsible for having already claimed the
+    analysis (``analysis_status`` none -> running).
+    """
+    # Read phase: load the scan + findings, then close the read session before
+    # the long model stream (and before the separate write session at the end).
+    async with SessionLocal() as session:
+        loaded = await _load_scan_and_findings(session, scan_id)
+        if loaded is None:
+            async with SessionLocal() as s2, s2.begin():
+                await set_analysis_status(s2, scan_id, "none")
+            yield {"type": "error", "error": "scan not found"}
+            return
+        scan, findings = loaded
+        host = scan.target.host
+
+    system_prompt = build_system_prompt(with_tools=lookup_cves)
+    user_prompt = build_user_prompt(host, findings)
+
+    content = ""
+    usage: dict[str, Any] | None = None
+    queries: list[str] = []
+    start = time.perf_counter()
+    try:
+        async for event in stream_analysis(
+            model, system_prompt, user_prompt, use_cve_tool=lookup_cves
+        ):
+            if event["type"] == "token":
+                yield event
+            elif event["type"] == "query":
+                yield {"type": "status", "message": f"Searching NVD for “{event['query']}”…"}
+            elif event["type"] == "final":
+                content = event["content"]
+                usage = event["usage"]
+                queries = event["queries"]
+    except Exception as exc:  # noqa: BLE001 — surface any model/transport error
+        latency_ms = int((time.perf_counter() - start) * 1000)
+        response = AnalyzeResponse(
+            model=model, latency_ms=latency_ms, error=f"model call failed: {exc}"
+        )
+        async with SessionLocal() as session, session.begin():
+            await set_analysis_status(session, scan_id, "failed")
+        yield {"type": "done", "response": response.model_dump(mode="json")}
+        return
+
+    latency_ms = int((time.perf_counter() - start) * 1000)
+    report, error = _parse_report(content)
+    if report is not None:
+        yield {"type": "status", "message": "Validating cited CVEs against NVD…"}
+    cve_checks = await _validate_cves(report) if report is not None else []
+
+    response = AnalyzeResponse(
+        model=model,
+        latency_ms=latency_ms,
+        usage=usage,
+        cost_usd=_cost(usage),
+        report=report,
+        cve_checks=cve_checks,
+        cve_queries=queries,
+        error=error,
+        raw=content if error else None,
+    )
+
+    # Write phase: a fresh session/transaction for the persist.
+    async with SessionLocal() as session, session.begin():
+        if report is not None and not error:
+            await persist_analysis(session, scan_id, response)
+            await set_analysis_status(session, scan_id, "done")
+        else:
+            await set_analysis_status(session, scan_id, "failed")
+
+    yield {"type": "done", "response": response.model_dump(mode="json")}

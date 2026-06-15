@@ -30,6 +30,9 @@ def _to_out(scan: Scan, host: str) -> ScanOut:
         status=scan.status,
         started_at=scan.started_at,
         completed_at=scan.completed_at,
+        modules_total=scan.modules_total,
+        modules_done=scan.modules_done,
+        analysis_status=scan.analysis_status,
     )
 
 

@@ -138,23 +138,35 @@ The API (backend at <http://localhost:8000>, interactive docs at `/docs`):
 | `GET /api/scans/{id}` | One scan |
 | `GET /api/scans/{id}/results` | Raw per-module output for a scan |
 | `GET /api/models` | Model menu for the analysis dropdown |
-| `POST /api/scans/{id}/analyze` | Run an AI analysis of a scan (`model`) |
+| `POST /api/scans/{id}/analyze` | Run an AI analysis of a scan (`model`), blocking |
+| `GET /api/scans/{id}/analyze/stream` | Run an analysis and stream tokens live over SSE |
+| `GET /api/scans/{id}/analysis` | The persisted analysis for a scan (if any) + its status |
+
+`GET /api/scans` and `GET /api/scans/{id}` also report live progress (`modules_done` /
+`modules_total`) and the AI-analysis lifecycle (`analysis_status`).
 
 > **No auth yet.** Authentication (JWT + per-target ownership, design doc §2) isn't built
 > yet, so the API runs as a single placeholder user — see `backend/app/api/deps.py`. This is
 > the seam to replace when the login flow lands.
 
-### AI analysis (PoC)
+### AI analysis
 
-A first cut of the design doc's §3 analysis layer: it sends a completed scan's raw findings
-to a model and gets back a prioritized, plain-English report (summary, severity-ranked
-findings with remediations, CVEs, and attack chains). In the UI, select a scan, pick a model,
-and click **Run AI analysis**.
+The design doc's §3 analysis layer: it sends a completed scan's findings to a model and gets
+back a prioritized, plain-English report (summary, severity-ranked findings with
+remediations, CVEs, and attack chains).
+
+**Auto-triggered + streamed.** When a scan completes, analysis runs automatically — the
+worker analyzes it headlessly and **persists** the report (to the `report`/`finding`
+tables), and if you're watching the scan in the UI it **streams live** token-by-token over
+SSE (with a progress/"generating" indicator). An atomic claim (`scan.analysis_status`)
+ensures the model runs at most once per scan. You can also re-run it live from the UI.
 
 **CVE lookup + validation (§4).** With "Look up CVEs" on, the model is given a `search_cves`
 tool backed by the live **NVD** and looks up real CVEs for the detected services. Either way,
 every CVE the model cites is then re-checked against the NVD — verified ones show **✓ NVD**,
-fabricated ones **✗ not in NVD** — so a hallucinated CVE id can't slip into a report. NVD
+fabricated ones **✗ not in NVD** — so a hallucinated CVE id can't slip into a report.
+Verified CVEs are cached in the `cve_cache` table (cross-run, not just per-process), and any
+that are in the **CISA KEV** catalog (actively exploited) get a **⚡ KEV** badge. NVD
 rate-limits anonymous use (5 req/30s); set an optional `NVD_API_KEY` for headroom.
 
 Models are reached through **[OpenRouter](https://openrouter.ai)** (one OpenAI-compatible
@@ -166,11 +178,12 @@ them. Set a key to enable it:
 OPENROUTER_API_KEY=sk-or-...
 ```
 
-Without a key the rest of the app works and `/analyze` returns 503. The model menu lives in
-`backend/app/api/analysis.py`; the prompt (a senior-pentester role with a strict
-"never fabricate CVEs" rule and a fixed JSON shape) is in `backend/app/analysis/prompt.py`.
-The response is intentionally lenient-parsed so a single model's shape quirk doesn't sink
-the report. This is a PoC — analyses aren't persisted yet.
+Without a key the rest of the app works and `/analyze` returns 503 (and the worker just
+skips the auto-analysis). The model menu lives in `backend/app/analysis/catalog.py` (default
+**Deepseek V4 Flash**); the prompt (a senior-pentester role with a strict "never fabricate
+CVEs" rule and a fixed JSON shape) is in `backend/app/analysis/prompt.py`. The response is
+intentionally lenient-parsed so a single model's shape quirk doesn't sink the report. Each
+analysis records token usage and (when OpenRouter reports it) the USD cost of the run.
 
 Queued scans are only processed while the **worker** is running (it's part of
 `docker compose up`; for native dev see [docs/scanning.md](docs/scanning.md)).
@@ -187,9 +200,11 @@ in `backend/app/scanning/` (engine) and `backend/app/worker/` (job runner).
 ### Scanner tools
 
 The modules shell out to real scanner binaries; a module whose tool is missing is skipped
-gracefully, so the pipeline still runs. The current modules use **nmap** (`port_scan`),
-**WhatWeb** (`web_fingerprint`), **Nikto** (`web_vuln`), and **sslyze** (`tls`); `dns` uses
-the bundled `dnspython`.
+gracefully, so the pipeline still runs. The current modules use **nmap** (`port_scan`, plus
+NSE-script `ssh` and `smb` audits), **WhatWeb** (`web_fingerprint`), **Nikto** (`web_vuln`),
+and **sslyze** (`tls`). The DNS-based modules (`dns`, `email_security` for SPF/DMARC/DKIM)
+use the bundled `dnspython`, and `subdomain` does passive enumeration via crt.sh (no tool
+needed). See [docs/scanning.md](docs/scanning.md) for the full module list and when each runs.
 
 The **Docker `worker` image ships with all of these preinstalled** (and the raw-socket
 capability nmap needs) — so running scans via Docker needs nothing extra. Install the tools

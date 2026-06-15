@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, ForeignKey, String
+from sqlalchemy import DateTime, ForeignKey, Integer, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -33,6 +33,14 @@ class Scan(UUIDPrimaryKeyMixin, Base):
     status: Mapped[str] = mapped_column(String, default="queued", index=True, nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # Live progress: how many applicable modules will run (set when the worker starts)
+    # and how many have finished so far. Drives the UI progress bar.
+    modules_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    modules_done: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # AI analysis lifecycle, separate from the scan's own status so the UI stream
+    # and the worker backstop can claim it exactly once: none | running | done | failed.
+    analysis_status: Mapped[str] = mapped_column(String, default="none", nullable=False)
 
     user: Mapped[User] = relationship(back_populates="scans")
     target: Mapped[Target] = relationship(back_populates="scans")

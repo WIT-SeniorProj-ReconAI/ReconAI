@@ -18,21 +18,24 @@ below are relative to `backend/app/scanning/` unless noted.
 | `base.py` | The `ScanModule` abstract base class — the contract every module implements. |
 | `context.py` | `ScanContext`: per-scan state shared across modules (discovered open ports, host/domain info). How modules cooperate. |
 | `runner.py` | `run_command` (subprocess execution, timeouts, "tool not installed" handling) and `run_tool_to_file` (for tools that only write structured output to a file, e.g. whatweb/nikto/sslyze). |
-| `pipeline.py` | `order_modules` (topological sort) and `run_pipeline` (filter by `applies_to`, run, isolate failures). |
+| `pipeline.py` | `order_modules` (topological sort), `iter_pipeline` (yields each module's result as it finishes — for incremental persistence + progress), and `run_pipeline` (collector over it). All filter by `applies_to`, run, and isolate failures. |
 | `registry.py` | `all_modules()` — the set of modules the pipeline runs. |
-| `modules/` | The modules themselves (`port_scan`, `dns`, `web_fingerprint`, `web_vuln`, `tls`). `modules/__init__.py` holds `BUILTIN_MODULES`. |
+| `nse.py` | `parse_port_scripts` — shared parser for nmap NSE script output (used by `ssh`, `smb`). |
+| `modules/` | The modules themselves (`port_scan`, `dns`, `subdomain`, `email_security`, `web_fingerprint`, `web_vuln`, `tls`, `ssh`, `smb`). `modules/__init__.py` holds `BUILTIN_MODULES`. |
 | `cli.py` | `python -m app.scanning.cli <host>` — run the pipeline without a database. |
 
 ## How it fits together
 
-1. The worker builds a `ScanContext` for the target and calls `run_pipeline(ctx, all_modules())`.
-2. `run_pipeline` topologically sorts modules by their declared `requires`, then for each
-   one checks `applies_to(ctx)` and calls `run(ctx)`.
+1. The worker builds a `ScanContext` for the target and iterates `iter_pipeline(ctx, all_modules())`.
+2. `iter_pipeline` topologically sorts modules by their declared `requires`, then for each
+   one checks `applies_to(ctx)` and calls `run(ctx)`, **yielding** each result as it finishes.
 3. A module does its work, **mutates `ctx`** with anything downstream modules need (e.g.
    `port_scan` appends discovered `OpenPort`s), and returns a `ModuleResult` (raw tool dump
    + normalized findings).
-4. The worker writes one `scan_result` row per module:
-   `raw_output = {"raw": <tool dump>, "findings": [<normalized finding>, …]}`.
+4. The worker writes one `scan_result` row **as each module completes** (so results stream
+   into the UI) and updates `scan.modules_done` / `modules_total` for the progress bar:
+   `raw_output = {"raw": <tool dump>, "findings": [<normalized finding>, …]}`. When the scan
+   finishes it auto-triggers the AI analysis (see the root README).
 
 Modules never call each other. They coordinate **only** through `ScanContext`: `port_scan`
 records open ports; web/TLS modules read `ctx.http_ports()` / `ctx.tls_ports()` in their
@@ -41,7 +44,7 @@ what any module actually does.
 
 ### Failure isolation
 
-`run_pipeline` never lets one module sink the scan:
+The pipeline never lets one module sink the scan:
 
 - Tool missing (`ToolNotInstalledError`) → recorded with `raw_output["status"] == "skipped"`.
 - Any other exception → recorded with `raw_output["status"] == "error"` (plus `error` /
@@ -112,8 +115,9 @@ That's it — the pipeline discovers it, orders it by `requires`, and runs it wh
 
 ## Modules
 
-Implemented: `port_scan` (nmap), `dns` (dnspython), `web_fingerprint` (WhatWeb), `web_vuln`
-(Nikto), `tls` (sslyze). Each CLI tool is installed in `backend/Dockerfile.worker`.
+Implemented: `port_scan` (nmap), `dns` (dnspython), `subdomain` (crt.sh via httpx),
+`email_security` (dnspython — SPF/DMARC/DKIM), `web_fingerprint` (WhatWeb), `web_vuln`
+(Nikto), `tls` (sslyze), `ssh` (nmap NSE), `smb` (nmap NSE). The CLI tools are installed in
+`backend/Dockerfile.worker`.
 
-Still planned (design doc §2): `service_enum` (deeper nmap `-sV`), `subdomain` (subfinder),
-`osint` (Shodan, optional).
+Still planned (design doc §2): `osint` (Shodan, optional — deferred on cost).

@@ -1,5 +1,5 @@
 // Typed wrappers around the ReconAI API. Extend as the API grows.
-import { api } from "./client";
+import { api, baseURL } from "./client";
 
 export type Target = {
   id: string;
@@ -15,6 +15,9 @@ export type Scan = {
   status: string;
   started_at: string | null;
   completed_at: string | null;
+  modules_total: number | null;
+  modules_done: number;
+  analysis_status: string; // none | running | done | failed
 };
 
 export type ScanResult = {
@@ -66,12 +69,14 @@ export type CveCheck = {
   severity: string | null;
   summary: string | null;
   url: string | null;
+  in_kev: boolean; // in CISA KEV catalog = actively exploited
 };
 
 export type AnalyzeResponse = {
   model: string;
   latency_ms: number;
   usage: Record<string, unknown> | null;
+  cost_usd: number | null;
   report: AnalysisReport | null;
   cve_checks: CveCheck[];
   cve_queries: string[];
@@ -89,3 +94,87 @@ export const analyzeScan = (scanId: string, model: string, lookupCves: boolean) 
       lookup_cves: lookupCves,
     })
     .then((r) => r.data);
+
+// The persisted analysis (if any) + the scan's analysis lifecycle state.
+export type AnalysisState = {
+  analysis_status: string; // none | running | done | failed
+  analysis: AnalyzeResponse | null;
+};
+
+export const getAnalysis = (scanId: string) =>
+  api.get<AnalysisState>(`/api/scans/${scanId}/analysis`).then((r) => r.data);
+
+// ---- Live streaming analysis (SSE over fetch) ----
+
+export type StreamHandlers = {
+  onToken: (text: string) => void;
+  onStatus: (message: string) => void;
+  onDone: (response: AnalyzeResponse) => void;
+  onError: (message: string) => void;
+};
+
+/**
+ * Open the streaming-analysis SSE endpoint and dispatch events to handlers.
+ * Returns an abort function. Uses fetch (not EventSource) so we can read the
+ * text/event-stream body incrementally and parse SSE frames ourselves.
+ */
+export function streamAnalysis(
+  scanId: string,
+  model: string,
+  lookupCves: boolean,
+  handlers: StreamHandlers,
+  opts: { force?: boolean } = {},
+): () => void {
+  const ctrl = new AbortController();
+  const params = new URLSearchParams({ model, lookup_cves: String(lookupCves) });
+  if (opts.force) params.set("force", "true");
+  const url = `${baseURL}/api/scans/${scanId}/analyze/stream?${params.toString()}`;
+
+  (async () => {
+    try {
+      const resp = await fetch(url, { signal: ctrl.signal });
+      if (!resp.ok || !resp.body) {
+        let detail = `analysis failed (${resp.status})`;
+        try {
+          detail = (await resp.json())?.detail ?? detail;
+        } catch {
+          // non-JSON body; keep the default detail
+        }
+        handlers.onError(detail);
+        return;
+      }
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sep: number;
+        // SSE frames are separated by a blank line.
+        while ((sep = buffer.indexOf("\n\n")) !== -1) {
+          const frame = buffer.slice(0, sep);
+          buffer = buffer.slice(sep + 2);
+          const dataLine = frame.split("\n").find((l) => l.startsWith("data:"));
+          if (!dataLine) continue;
+          const payload = dataLine.slice(5).trim();
+          if (!payload) continue;
+          let ev: { type: string; [k: string]: unknown };
+          try {
+            ev = JSON.parse(payload);
+          } catch {
+            continue;
+          }
+          if (ev.type === "token") handlers.onToken(ev.text as string);
+          else if (ev.type === "status") handlers.onStatus(ev.message as string);
+          else if (ev.type === "done") handlers.onDone(ev.response as AnalyzeResponse);
+          else if (ev.type === "error") handlers.onError(ev.error as string);
+        }
+      }
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") handlers.onError("stream connection lost");
+    }
+  })();
+
+  return () => ctrl.abort();
+}

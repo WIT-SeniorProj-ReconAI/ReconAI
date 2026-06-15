@@ -41,8 +41,8 @@ deprecated TLS, weak ciphers).
 - low: minor hygiene issue (missing security header, verbose banner).
 - info: observation with no direct risk.
 
-Respond with a SINGLE JSON object and nothing else (no markdown, no prose around \
-it), matching exactly this shape:
+Respond with a SINGLE raw JSON object and nothing else — no code fences (```), no \
+prose before or after it — matching exactly this shape:
 {
   "summary": "<2-4 sentence executive summary>",
   "overall_risk": "critical|high|medium|low|info",
@@ -62,7 +62,14 @@ it), matching exactly this shape:
 
 Order findings by severity, most severe first. Use an empty "cves" array when \
 none apply. If there are no meaningful findings, return an empty "findings" array \
-and explain why in the summary.\
+and explain why in the summary.
+
+Formatting: the "summary", "explanation", "remediation", and "attack_chains" text \
+is rendered as Markdown in the UI, so use light Markdown to aid readability — \
+**bold** for key terms, `inline code` for service names, versions, ports, file \
+paths and CVE ids, and `-` bullet lists for multi-step remediations. Keep each \
+value a valid JSON string (escape newlines as \\n). Do NOT use Markdown in \
+"title", "severity", "affected", or "cves".\
 """
 
 _WITH_TOOL = """\

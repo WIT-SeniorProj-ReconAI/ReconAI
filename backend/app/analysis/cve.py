@@ -16,13 +16,44 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+from sqlalchemy import func
+from sqlalchemy.dialects.postgresql import insert
 
+from app.analysis.kev import is_in_kev
 from app.core.config import settings
+from app.core.db import SessionLocal
+from app.models.cve_cache import CVECache
 
 NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 
 _search_cache: dict[str, list[dict[str, Any]]] = {}
 _verify_cache: dict[str, tuple[bool | None, dict[str, Any] | None]] = {}
+
+
+async def _cache_get(cve_id: str) -> dict[str, Any] | None:
+    """Read a previously-verified CVE's metadata from the ``cve_cache`` table."""
+    try:
+        async with SessionLocal() as session:
+            row = await session.get(CVECache, cve_id)
+            return dict(row.nvd_payload) if row is not None else None
+    except Exception:  # noqa: BLE001 — cache is an optimization; never block on it
+        return None
+
+
+async def _cache_put(cve_id: str, payload: dict[str, Any], in_kev: bool) -> None:
+    """Upsert a verified CVE's metadata + KEV flag into the ``cve_cache`` table."""
+    try:
+        async with SessionLocal() as session, session.begin():
+            await session.execute(
+                insert(CVECache)
+                .values(cve_id=cve_id, nvd_payload=payload, in_kev=in_kev)
+                .on_conflict_do_update(
+                    index_elements=[CVECache.cve_id],
+                    set_={"nvd_payload": payload, "in_kev": in_kev, "fetched_at": func.now()},
+                )
+            )
+    except Exception:  # noqa: BLE001 — caching is best-effort
+        return
 
 
 def _headers() -> dict[str, str]:
@@ -80,6 +111,9 @@ async def search_cves(query: str, limit: int = 5) -> list[dict[str, Any]]:
         return []
 
     results = [_simplify(v) for v in (data.get("vulnerabilities") or [])][:limit]
+    for r in results:  # flag actively-exploited CVEs so the model can prioritize them
+        if r.get("id"):
+            r["in_kev"] = await is_in_kev(r["id"])
     _search_cache[query] = results
     return results
 
@@ -97,6 +131,14 @@ async def verify_cve(cve_id: str) -> tuple[bool | None, dict[str, Any] | None]:
     if cve_id in _verify_cache:
         return _verify_cache[cve_id]
 
+    # Persistent cache (board #16): a previously-verified CVE skips the NVD call
+    # entirely — important under NVD's tight anonymous rate limit.
+    cached = await _cache_get(cve_id)
+    if cached is not None:
+        result: tuple[bool | None, dict[str, Any] | None] = (True, cached)
+        _verify_cache[cve_id] = result
+        return result
+
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
             resp = await client.get(NVD_URL, params={"cveId": cve_id}, headers=_headers())
@@ -104,7 +146,7 @@ async def verify_cve(cve_id: str) -> tuple[bool | None, dict[str, Any] | None]:
         return None, None
 
     if resp.status_code == 404:
-        result: tuple[bool | None, dict[str, Any] | None] = (False, None)
+        result = (False, None)
     elif resp.status_code != 200:
         result = (None, None)  # rate-limited / transient — unknown, not fabricated
     else:
@@ -112,7 +154,13 @@ async def verify_cve(cve_id: str) -> tuple[bool | None, dict[str, Any] | None]:
             vulns = resp.json().get("vulnerabilities") or []
         except ValueError:
             return None, None
-        result = (True, _simplify(vulns[0])) if vulns else (False, None)
+        if vulns:
+            data = _simplify(vulns[0])
+            data["in_kev"] = await is_in_kev(cve_id)
+            await _cache_put(cve_id, data, bool(data["in_kev"]))
+            result = (True, data)
+        else:
+            result = (False, None)
 
     _verify_cache[cve_id] = result
     return result
