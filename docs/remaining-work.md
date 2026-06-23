@@ -17,7 +17,7 @@ _Last updated: 2026-06-12. Team: Amin Mohamed, Thomas Neruda, Anagkishan Venkat 
 | LLM analysis layer — report + CVE validation | §2, §4 | ✅ Done (auto-triggered, live-streamed, persisted) |
 | CVE enrichment — NVD + KEV | §2, T1 | 🟡 NVD + CISA KEV done; Exploit-DB missing |
 | Authentication + target-ownership authorization | §2, T2 | ⬜ Not started |
-| Report generator (web + PDF) | §2, §7 | ⬜ Not started |
+| Report generator (web + PDF) | §2, §7 | ✅ Done (Jinja2 + WeasyPrint export) |
 | Data model — persist findings/reports/cve_cache | §6 | 🟡 Analyses persisted (finding/report); cve_cache wired |
 | Deployment (AWS/Azure), CI/CD | §5.2, §8 | ⬜ Not started |
 | Testing/evaluation vs. ground truth | §7, §8 | 🟡 Unit fixtures only |
@@ -89,9 +89,9 @@ Each needs either a code change or a documented design amendment.
 
 ### 4.2 Phase 4 — Report Generation (Jun 23 – Jul 3)
 
-- [ ] Build the report generator: **Jinja2 → web + PDF via WeasyPrint** (T1/T2), both from
+- [x] Build the report generator: **Jinja2 → web + PDF via WeasyPrint** (T1/T2), both from
       the same template so the outputs stay in sync.
-- [ ] Populate the §6 `report` table; stable report URLs; export from the UI (§7).
+- [x] Populate the §6 `report` table; stable report URLs; export from the UI (§7).
 
 ### 4.3 Authentication & authorization (§2, T2 — currently a placeholder user)
 
@@ -165,7 +165,6 @@ _Done: provider/model decision, persist analyses, `cve_cache`, CISA KEV, cost tr
 incremental scanning + progress, auto/streamed analysis, and the `subdomain`/`email_security`/
 `ssh`/`smb` modules._ Next:
 
-1. **Report generation** (§4.2) — Jinja2 → web + PDF (WeasyPrint); stable report URLs/export.
-2. **Auth + `auth_proof` enforcement** (§4.3) — required before any non-lab use.
-3. **Exploit-DB enrichment** + **attack-chain eval** on Metasploitable 2 / DVWA (§4.1).
-4. Deployment → evaluation → finalize (§4.6–4.8).
+1. **Auth + `auth_proof` enforcement** (§4.3) — required before any non-lab use.
+2. **Exploit-DB enrichment** + **attack-chain eval** on Metasploitable 2 / DVWA (§4.1).
+3. Deployment → evaluation → finalize (§4.6–§4.8).

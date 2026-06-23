@@ -104,6 +104,10 @@ export type AnalysisState = {
 export const getAnalysis = (scanId: string) =>
   api.get<AnalysisState>(`/api/scans/${scanId}/analysis`).then((r) => r.data);
 
+export const reportHtmlUrl = (scanId: string) => `${baseURL}/api/scans/${scanId}/report`;
+
+export const reportPdfUrl = (scanId: string) => `${baseURL}/api/scans/${scanId}/report.pdf`;
+
 // ---- Live streaming analysis (SSE over fetch) ----
 
 export type StreamHandlers = {

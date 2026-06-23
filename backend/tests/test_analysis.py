@@ -36,6 +36,28 @@ def test_parse_report_extracts_json_from_prose() -> None:
     assert report is not None and report.summary == "hi"
 
 
+def test_parse_report_repairs_common_model_json_mistakes() -> None:
+    content = """
+    Here is the report:
+    {
+      summary: 'hi',
+      overall_risk: 'high',
+      findings: [
+        {title: 'Broken JSON shape', severity: 'medium', cves: ['CVE-2021-44228',],},
+      ],
+      attack_chains: ['Step 1',],
+    }
+    """
+    report, error = _parse_report(content)
+
+    assert error is None
+    assert report is not None
+    assert report.summary == "hi"
+    assert report.overall_risk == "high"
+    assert report.findings[0].title == "Broken JSON shape"
+    assert report.findings[0].cves == ["CVE-2021-44228"]
+
+
 def test_parse_report_rejects_non_json() -> None:
     report, error = _parse_report("not json at all")
     assert report is None and error

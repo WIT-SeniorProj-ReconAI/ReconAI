@@ -13,6 +13,11 @@ dependencies = [
     "dnspython>=2.6",
     "openai>=1.40",
     "httpx>=0.28",
+    "jinja2>=3.1",
+    "markdown>=3.6",
+    "bleach>=6.1",
+    "json-repair>=0.30",
+    "weasyprint>=62.0",
 ]
 
 [project.optional-dependencies]

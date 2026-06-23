@@ -8,9 +8,10 @@ plain-English vulnerability report.
 > pre-registered with explicit proof of authorization.
 
 This repo contains the project structure, the database models, a runnable skeleton, the
-**modular scanning engine** (see [Scanning engine](#scanning-engine)), and an
-**AI-analysis PoC** that turns raw scan output into a prioritized report via OpenRouter
-(see [Web UI & API](#web-ui--api)). The report generator comes later.
+**modular scanning engine** (see [Scanning engine](#scanning-engine)), an
+**AI-analysis layer** that turns raw scan output into a prioritized report via OpenRouter,
+and a **Phase 4 report exporter** that renders the persisted analysis to stable web and
+PDF outputs (see [Web UI & API](#web-ui--api)).
 
 ## Stack
 
@@ -141,6 +142,8 @@ The API (backend at <http://localhost:8000>, interactive docs at `/docs`):
 | `POST /api/scans/{id}/analyze` | Run an AI analysis of a scan (`model`), blocking |
 | `GET /api/scans/{id}/analyze/stream` | Run an analysis and stream tokens live over SSE |
 | `GET /api/scans/{id}/analysis` | The persisted analysis for a scan (if any) + its status |
+| `GET /api/scans/{id}/report` | Stable browser-rendered vulnerability report |
+| `GET /api/scans/{id}/report.pdf` | PDF export of the same report template |
 
 `GET /api/scans` and `GET /api/scans/{id}` also report live progress (`modules_done` /
 `modules_total`) and the AI-analysis lifecycle (`analysis_status`).
@@ -160,6 +163,11 @@ worker analyzes it headlessly and **persists** the report (to the `report`/`find
 tables), and if you're watching the scan in the UI it **streams live** token-by-token over
 SSE (with a progress/"generating" indicator). An atomic claim (`scan.analysis_status`)
 ensures the model runs at most once per scan. You can also re-run it live from the UI.
+
+**Stable web + PDF reports (§7).** Once an analysis is persisted, the Phase 4 report
+generator renders it from one Jinja2 template at `/api/scans/{id}/report` and exports the
+same template through WeasyPrint at `/api/scans/{id}/report.pdf`. The UI shows both
+actions beside completed analyses.
 
 **CVE lookup + validation (§4).** With "Look up CVEs" on, the model is given a `search_cves`
 tool backed by the live **NVD** and looks up real CVEs for the detected services. Either way,
