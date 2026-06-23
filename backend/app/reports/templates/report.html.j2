@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>ReconAI Report — {{ target.host }}</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --border: #d7dce5;
+        --muted: #64748b;
+        --text: #0f172a;
+        --panel: #f8fafc;
+        --critical: #991b1b;
+        --high: #dc2626;
+        --medium: #d97706;
+        --low: #2563eb;
+        --info: #475569;
+        --success: #15803d;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        color: var(--text);
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        line-height: 1.5;
+        background: #fff;
+      }
+      main { max-width: 960px; margin: 0 auto; padding: 1.5rem 2rem 2rem; }
+      header { border-bottom: 2px solid var(--border); margin-bottom: 1rem; padding-bottom: .9rem; }
+      h1, h2, h3 { line-height: 1.2; margin: 0 0 .45rem; }
+      h1 { font-size: 2rem; }
+      h2 { border-bottom: 1px solid var(--border); font-size: 1.25rem; margin-top: 1.2rem; padding-bottom: .3rem; }
+      h3 { font-size: 1rem; }
+      p { margin: .35rem 0; }
+      ul, ol { margin: .35rem 0 .35rem 1.25rem; padding: 0; }
+      li { margin: .15rem 0; }
+      pre { background: #e2e8f0; border-radius: .35rem; overflow-wrap: anywhere; padding: .55rem; white-space: pre-wrap; }
+      a { color: #4f46e5; }
+      code { background: #e2e8f0; border-radius: .25rem; padding: .1rem .25rem; }
+      .muted { color: var(--muted); }
+      .meta { display: grid; gap: .35rem 1.5rem; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+      .panel { background: var(--panel); border: 1px solid var(--border); border-radius: .75rem; padding: .8rem 1rem; }
+      .panel h2:first-child { margin-top: 0; }
+      .summary-panel { margin-top: .9rem; }
+      .summary-head { align-items: center; display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .35rem; }
+      .summary-head h2 { border: 0; margin: 0; padding: 0; }
+      .toolbar { display: flex; gap: .75rem; margin-top: 1rem; }
+      .button { background: #111827; border-radius: .45rem; color: white; display: inline-block; padding: .45rem .8rem; text-decoration: none; }
+      .counts { align-items: center; display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0 .2rem; }
+      .badge { border-radius: 999px; color: white; display: inline-block; font-size: .78rem; font-weight: 700; line-height: 1; padding: .3rem .55rem; text-transform: uppercase; }
+      .count-badge { align-items: center; display: inline-flex; gap: .35rem; }
+      .count-badge strong { font-size: .85rem; }
+      .critical { background: var(--critical); }
+      .high { background: var(--high); }
+      .medium { background: var(--medium); }
+      .low { background: var(--low); }
+      .info { background: var(--info); }
+      .success { background: var(--success); }
+      .finding { break-inside: avoid; border-left: .35rem solid var(--border); margin: 1rem 0; padding: .9rem 1rem; }
+      .finding.critical { border-left-color: var(--critical); background: #fef2f2; }
+      .finding.high { border-left-color: var(--high); background: #fef2f2; }
+      .finding.medium { border-left-color: var(--medium); background: #fffbeb; }
+      .finding.low { border-left-color: var(--low); background: #eff6ff; }
+      .finding.info { border-left-color: var(--info); background: #f8fafc; }
+      .finding-title { align-items: center; display: flex; flex-wrap: wrap; gap: .5rem; }
+      .cves { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .65rem; }
+      .cve { border: 1px solid var(--border); border-radius: .4rem; color: var(--text); display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .78rem; padding: .2rem .4rem; text-decoration: none; }
+      .verified { background: #dcfce7; border-color: #86efac; }
+      .rejected { background: #fee2e2; border-color: #fca5a5; }
+      .unknown { background: #f1f5f9; }
+      .chain { border-left: .2rem solid var(--border); margin: .8rem 0; padding-left: .8rem; }
+      .small { font-size: .85rem; }
+      @page { margin: .7in; }
+      @media print {
+        main { max-width: none; padding: 0; }
+        .toolbar { display: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>ReconAI</h1>
+        <p class="muted">AI-powered vulnerability report for <strong>{{ target.host }}</strong></p>
+        <div class="meta small">
+          <div><strong>Target:</strong> <code>{{ target.host }}</code></div>
+          <div><strong>Scan:</strong> <code>{{ scan_short_id }}</code></div>
+          <div><strong>Status:</strong> <span class="badge {{ status_class }}">{{ status }}</span></div>
+          <div><strong>Generated:</strong> {{ generated_at.strftime("%Y-%m-%d %H:%M UTC") }}</div>
+          <div><strong>Model:</strong> {{ model }}</div>
+        </div>
+        <div class="toolbar">
+          <a class="button" href="{{ pdf_url }}">Download PDF</a>
+        </div>
+      </header>
+
+      {% if error %}
+        <section class="panel">
+          <h2>Analysis error</h2>
+          <p>{{ error }}</p>
+        </section>
+      {% endif %}
+
+      <section class="panel summary-panel">
+        <div class="summary-head">
+          <h2>Executive summary</h2>
+          <span class="badge {{ risk_class }}">{{ overall_risk }}</span>
+        </div>
+        <div>{{ summary_html }}</div>
+        <div class="counts">
+          {% for severity, count in severity_counts.items() %}
+            <span class="badge {{ severity }} count-badge"><strong>{{ count }}</strong>{{ severity }}</span>
+          {% endfor %}
+        </div>
+      </section>
+
+      <section>
+        <h2>Prioritized findings</h2>
+        {% if findings %}
+          {% for finding in findings %}
+            {% set sev = finding.severity_class %}
+            <article class="finding {{ sev }}">
+              <div class="finding-title">
+                <span class="badge {{ sev }}">{{ sev }}</span>
+                <h3>{{ finding.title or "Untitled finding" }}</h3>
+                {% if finding.affected %}<span class="muted small"><code>{{ finding.affected }}</code></span>{% endif %}
+              </div>
+              {% if finding.explanation %}
+                <div>{{ finding.explanation_html }}</div>
+              {% endif %}
+              {% if finding.remediation %}
+                <div><strong>Recommended fix:</strong> {{ finding.remediation_html }}</div>
+              {% endif %}
+              {% if finding.evidence %}
+                <div class="small"><strong>Evidence:</strong> {{ finding.evidence_html }}</div>
+              {% endif %}
+              {% if finding.cves %}
+                <div class="cves">
+                  {% for cve in finding.cves %}
+                    {% set check = cve_by_id.get(cve|upper) %}
+                    {% set cls = "unknown" %}
+                    {% if check and check.verified is sameas true %}{% set cls = "verified" %}{% endif %}
+                    {% if check and check.verified is sameas false %}{% set cls = "rejected" %}{% endif %}
+                    <a class="cve {{ cls }}" href="{{ check.url if check and check.url else 'https://nvd.nist.gov/vuln/detail/' ~ cve }}">
+                      {{ cve }}{% if check and check.verified is sameas true %} ✓ NVD{% elif check and check.verified is sameas false %} ✗ not in NVD{% endif %}{% if check and check.in_kev %} ⚡ KEV{% endif %}
+                    </a>
+                  {% endfor %}
+                </div>
+              {% endif %}
+            </article>
+          {% endfor %}
+        {% else %}
+          <p class="muted">No findings were reported by the analysis.</p>
+        {% endif %}
+      </section>
+
+      {% if attack_chains %}
+        <section>
+          <h2>Attack chains</h2>
+          {% for chain in attack_chain_html %}
+            <div class="chain">{{ chain }}</div>
+          {% endfor %}
+        </section>
+      {% endif %}
+
+      <footer class="small muted">
+        <p>Generated by ReconAI. Scan only systems you own or are explicitly authorized to assess.</p>
+      </footer>
+    </main>
+  </body>
+</html>

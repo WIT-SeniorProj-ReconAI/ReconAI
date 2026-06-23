@@ -14,6 +14,7 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
+import json_repair
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,21 +40,36 @@ def _cost(usage: dict[str, Any] | None) -> float | None:
     return None
 
 
-def _parse_report(content: str) -> tuple[AnalysisReport | None, str | None]:
-    """Parse the model's text into an AnalysisReport, tolerating stray prose."""
-    text = content.strip()
-    data: Any = None
+def _json_candidates(text: str) -> list[str]:
+    """Likely JSON snippets from a model response, broadest candidate first."""
+    candidates = [text.strip()]
+    start, end = text.find("{"), text.rfind("}")
+    if start != -1 and end > start:
+        snippet = text[start : end + 1]
+        if snippet != candidates[0]:
+            candidates.append(snippet)
+    return [candidate for candidate in candidates if candidate]
+
+
+def _loads_json_or_repair(candidate: str) -> Any:
+    """Load strict JSON, then fall back to json-repair for near-JSON model output."""
     try:
-        data = json.loads(text)
+        return json.loads(candidate)
     except json.JSONDecodeError:
-        start, end = text.find("{"), text.rfind("}")
-        if start != -1 and end > start:
-            try:
-                data = json.loads(text[start : end + 1])
-            except json.JSONDecodeError:
-                data = None
+        return json_repair.loads(candidate)
+
+
+def _parse_report(content: str) -> tuple[AnalysisReport | None, str | None]:
+    """Parse the model's text into an AnalysisReport, tolerating prose and broken JSON."""
+    data: Any = None
+    for candidate in _json_candidates(content):
+        try:
+            data = _loads_json_or_repair(candidate)
+            break
+        except (json.JSONDecodeError, ValueError, TypeError, IndexError):
+            continue
     if data is None:
-        return None, "model did not return valid JSON"
+        return None, "model did not return valid or repairable JSON"
     try:
         return AnalysisReport.model_validate(data), None
     except ValidationError as exc:

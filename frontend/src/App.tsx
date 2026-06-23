@@ -9,6 +9,8 @@ import {
   listModels,
   listScans,
   listTargets,
+  reportHtmlUrl,
+  reportPdfUrl,
   streamAnalysis,
   type AnalyzeResponse,
   type CveCheck,
@@ -497,6 +499,24 @@ export default function App() {
                     ` · ${analysis.usage.total_tokens} tok`}
                   {typeof analysis.cost_usd === "number" &&
                     ` · $${analysis.cost_usd.toFixed(4)}`}
+                </span>
+              )}
+              {analysis?.report && selectedScan && !analysis.error && (
+                <span className="flex flex-wrap items-center gap-2 text-xs">
+                  <a
+                    href={reportHtmlUrl(selectedScan)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded border border-gray-300 px-2 py-1 text-gray-700 hover:bg-gray-50"
+                  >
+                    Open report page
+                  </a>
+                  <a
+                    href={reportPdfUrl(selectedScan)}
+                    className="rounded border border-gray-300 px-2 py-1 text-gray-700 hover:bg-gray-50"
+                  >
+                    Download PDF
+                  </a>
                 </span>
               )}
             </div>
