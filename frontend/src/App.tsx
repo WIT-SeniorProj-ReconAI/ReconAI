@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ExternalLink, Settings } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, Settings } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -163,6 +163,7 @@ type Finding = {
 type DetailTab = "analysis" | "results";
 
 const FRONTEND_AUTH_PROOF = "Authorization confirmed in ReconAI frontend";
+const SCANS_PER_PAGE = 8;
 
 const MODULE_LABELS: Record<string, string> = {
   port_scan: "Ports and services",
@@ -223,6 +224,30 @@ function groupModelsByLab(models: ModelOption[]): Array<{ lab: string; options: 
     }
   }
   return groups;
+}
+
+function paginationItems(current: number, total: number): Array<number | "ellipsis"> {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages = new Set([1, total, current - 1, current, current + 1]);
+  if (current <= 3) {
+    pages.add(2);
+    pages.add(3);
+    pages.add(4);
+  }
+  if (current >= total - 2) {
+    pages.add(total - 3);
+    pages.add(total - 2);
+    pages.add(total - 1);
+  }
+
+  const sorted = [...pages].filter((page) => page >= 1 && page <= total).sort((a, b) => a - b);
+  const items: Array<number | "ellipsis"> = [];
+  for (const page of sorted) {
+    const previous = items[items.length - 1];
+    if (typeof previous === "number" && page - previous > 1) items.push("ellipsis");
+    items.push(page);
+  }
+  return items;
 }
 
 function JsonDetails({ value }: { value: unknown }) {
@@ -501,6 +526,7 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(false);
   const [targets, setTargets] = useState<Target[]>([]);
   const [scans, setScans] = useState<Scan[]>([]);
+  const [scanPage, setScanPage] = useState(1);
   const [selectedScan, setSelectedScan] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<DetailTab>("analysis");
   const [results, setResults] = useState<ScanResult[]>([]);
@@ -601,6 +627,18 @@ export default function App() {
     const globalDefault = models.find((option) => option.is_default)?.id;
     setSettingsModel(savedDefault || globalDefault || models[0].id);
   }, [models, user]);
+
+  useEffect(() => {
+    const totalPages = Math.max(1, Math.ceil(scans.length / SCANS_PER_PAGE));
+    setScanPage((page) => Math.min(page, totalPages));
+  }, [scans.length]);
+
+  useEffect(() => {
+    if (!selectedScan) return;
+    const index = scans.findIndex((scan) => scan.id === selectedScan);
+    if (index === -1) return;
+    setScanPage(Math.floor(index / SCANS_PER_PAGE) + 1);
+  }, [scans, selectedScan]);
 
   useEffect(() => {
     if (!selectedScan) return;
@@ -804,6 +842,9 @@ export default function App() {
     (analysis?.cve_checks ?? []).map((c) => [c.id.toUpperCase(), c] as const),
   );
   const verifiedCount = (analysis?.cve_checks ?? []).filter((c) => c.verified === true).length;
+  const scanPageCount = Math.max(1, Math.ceil(scans.length / SCANS_PER_PAGE));
+  const scanPageStart = (scanPage - 1) * SCANS_PER_PAGE;
+  const pagedScans = scans.slice(scanPageStart, scanPageStart + SCANS_PER_PAGE);
   const selectedScanRow = selectedScan ? scans.find((s) => s.id === selectedScan) : null;
   const analysisRunningElsewhere = selectedScanRow?.analysis_status === "running" && !analyzing;
   const analysisLocked = Boolean(
@@ -1188,7 +1229,7 @@ export default function App() {
           {scans.length === 0 && (
             <li className="px-3 py-2 text-sm text-gray-400">No scans yet.</li>
           )}
-          {scans.map((s) => (
+          {pagedScans.map((s) => (
             <li
               key={s.id}
               onClick={() => {
@@ -1206,11 +1247,6 @@ export default function App() {
                   <p className="mt-0.5 text-xs text-gray-400">{formatScanDate(s.queued_at)}</p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2 self-center">
-                  {s.analysis_status === "done" && (
-                    <span title="AI analysis ready" className="text-xs text-indigo-500">
-                      ✦ AI
-                    </span>
-                  )}
                   <Badge text={s.status} colors={STATUS_COLORS} />
                 </div>
               </div>
@@ -1218,6 +1254,54 @@ export default function App() {
             </li>
           ))}
         </ul>
+        {scans.length > SCANS_PER_PAGE && (
+          <div className="flex items-center justify-center border-t border-gray-200 px-3 py-2">
+            <nav className="inline-flex items-center overflow-hidden rounded-full border border-gray-300 bg-white text-sm text-gray-600">
+              <button
+                type="button"
+                onClick={() => setScanPage((page) => Math.max(1, page - 1))}
+                disabled={scanPage === 1}
+                aria-label="Previous scan page"
+                className="inline-flex h-8 w-9 items-center justify-center border-r border-gray-300 hover:bg-gray-50 disabled:cursor-default disabled:text-gray-300"
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              </button>
+              {paginationItems(scanPage, scanPageCount).map((item, index) =>
+                item === "ellipsis" ? (
+                  <span
+                    key={`ellipsis-${index}`}
+                    className="inline-flex h-8 min-w-8 items-center justify-center px-1 text-gray-400"
+                  >
+                    ...
+                  </span>
+                ) : (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() => setScanPage(item)}
+                    aria-current={item === scanPage ? "page" : undefined}
+                    className={`inline-flex h-8 min-w-8 items-center justify-center px-2 ${
+                      item === scanPage
+                        ? "bg-blue-600 text-white"
+                        : "hover:bg-gray-50"
+                    }`}
+                  >
+                    {item}
+                  </button>
+                ),
+              )}
+              <button
+                type="button"
+                onClick={() => setScanPage((page) => Math.min(scanPageCount, page + 1))}
+                disabled={scanPage === scanPageCount}
+                aria-label="Next scan page"
+                className="inline-flex h-8 w-9 items-center justify-center border-l border-gray-300 hover:bg-gray-50 disabled:cursor-default disabled:text-gray-300"
+              >
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </nav>
+          </div>
+        )}
       </section>
         </aside>
 
