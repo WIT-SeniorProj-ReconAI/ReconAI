@@ -141,7 +141,7 @@ async def analyze_scan(
     scan, findings = loaded
 
     system_prompt = build_system_prompt(with_tools=lookup_cves)
-    user_prompt = build_user_prompt(scan.target.host, findings)
+    user_prompt = build_user_prompt(scan.target_host_snapshot or scan.target.host, findings)
 
     queries: list[str] = []
     start = time.perf_counter()
@@ -198,7 +198,7 @@ async def analyze_scan_stream(
             yield {"type": "error", "error": "scan not found"}
             return
         scan, findings = loaded
-        host = scan.target.host
+        host = scan.target_host_snapshot or scan.target.host
 
     system_prompt = build_system_prompt(with_tools=lookup_cves)
     user_prompt = build_user_prompt(host, findings)

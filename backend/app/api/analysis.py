@@ -14,7 +14,7 @@ from app.analysis.catalog import MODEL_OPTIONS
 from app.analysis.persist import claim_analysis, set_analysis_status
 from app.analysis.schema import AnalyzeRequest, AnalyzeResponse, ModelOption
 from app.analysis.service import analyze_scan, analyze_scan_stream
-from app.api.deps import SessionDep
+from app.api.deps import CurrentUserDep, SessionDep
 from app.core.config import settings
 from app.core.db import SessionLocal
 from app.models.report import Report
@@ -24,19 +24,25 @@ router = APIRouter(prefix="/api", tags=["analysis"])
 
 
 @router.get("/models", response_model=list[ModelOption])
-def list_models() -> list[ModelOption]:
+def list_models(user: CurrentUserDep) -> list[ModelOption]:
     return MODEL_OPTIONS
 
 
 @router.post("/scans/{scan_id}/analyze", response_model=AnalyzeResponse)
 async def analyze(
-    scan_id: uuid.UUID, payload: AnalyzeRequest, session: SessionDep
+    scan_id: uuid.UUID, payload: AnalyzeRequest, session: SessionDep, user: CurrentUserDep
 ) -> AnalyzeResponse:
     if not settings.openrouter_api_key:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "OpenRouter API key not configured (set OPENROUTER_API_KEY).",
         )
+    if (
+        await session.execute(
+            select(Scan.id).where(Scan.id == scan_id, Scan.user_id == user.id)
+        )
+    ).scalar_one_or_none() is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "scan not found")
     response = await analyze_scan(session, scan_id, payload.model, payload.lookup_cves)
     if response is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "scan not found")
@@ -44,12 +50,18 @@ async def analyze(
 
 
 @router.get("/scans/{scan_id}/analysis")
-async def get_analysis(scan_id: uuid.UUID, session: SessionDep) -> dict:
+async def get_analysis(
+    scan_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
+) -> dict:
     """The persisted analysis for a scan (if any) plus its analysis lifecycle state.
 
     Lets the UI render a stored report on load/refresh without re-running the model.
     """
-    scan = await session.get(Scan, scan_id)
+    scan = (
+        await session.execute(
+            select(Scan).where(Scan.id == scan_id, Scan.user_id == user.id)
+        )
+    ).scalar_one_or_none()
     if scan is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "scan not found")
     report = (
@@ -67,7 +79,11 @@ def _sse(event: dict) -> str:
 
 @router.get("/scans/{scan_id}/analyze/stream")
 async def analyze_stream(
-    scan_id: uuid.UUID, model: str, lookup_cves: bool = True, force: bool = False
+    scan_id: uuid.UUID,
+    model: str,
+    user: CurrentUserDep,
+    lookup_cves: bool = True,
+    force: bool = False,
 ) -> StreamingResponse:
     """Run the analysis live, streaming model tokens over Server-Sent Events.
 
@@ -82,7 +98,11 @@ async def analyze_stream(
             "OpenRouter API key not configured (set OPENROUTER_API_KEY).",
         )
     async with SessionLocal() as session, session.begin():
-        if await session.get(Scan, scan_id) is None:
+        if (
+            await session.execute(
+                select(Scan.id).where(Scan.id == scan_id, Scan.user_id == user.id)
+            )
+        ).scalar_one_or_none() is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "scan not found")
         if force:
             await set_analysis_status(session, scan_id, "none")

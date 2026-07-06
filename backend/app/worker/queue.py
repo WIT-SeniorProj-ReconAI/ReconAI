@@ -21,12 +21,10 @@ async def claim_next_scan(session: AsyncSession) -> Scan | None:
 
     Must be called inside a transaction. Returns ``None`` if the queue is empty.
     """
-    # NOTE: ordered by id for determinism. A created_at column on `scan` would
-    # give true FIFO ordering — worth adding when the API starts enqueuing.
     stmt = (
         select(Scan)
         .where(Scan.status == "queued")
-        .order_by(Scan.id)
+        .order_by(Scan.queued_at, Scan.id)
         .with_for_update(skip_locked=True)
         .limit(1)
     )

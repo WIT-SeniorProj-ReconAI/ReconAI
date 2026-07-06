@@ -13,12 +13,34 @@ export type Scan = {
   target_id: string;
   host: string;
   status: string;
+  queued_at: string | null;
   started_at: string | null;
   completed_at: string | null;
   modules_total: number | null;
   modules_done: number;
   analysis_status: string; // none | running | done | failed
 };
+
+export type User = {
+  id: string;
+  email: string;
+};
+
+export type AuthResponse = {
+  user: User;
+  access_token: string;
+  token_type: "bearer";
+};
+
+export const register = (email: string, password: string) =>
+  api.post<AuthResponse>("/api/auth/register", { email, password }).then((r) => r.data);
+
+export const login = (email: string, password: string) =>
+  api.post<AuthResponse>("/api/auth/login", { email, password }).then((r) => r.data);
+
+export const getMe = () => api.get<User>("/api/auth/me").then((r) => r.data);
+
+export const logout = () => api.post<void>("/api/auth/logout").then((r) => r.data);
 
 export type ScanResult = {
   id: string;
@@ -136,7 +158,7 @@ export function streamAnalysis(
 
   (async () => {
     try {
-      const resp = await fetch(url, { signal: ctrl.signal });
+      const resp = await fetch(url, { signal: ctrl.signal, credentials: "include" });
       if (!resp.ok || !resp.body) {
         let detail = `analysis failed (${resp.status})`;
         try {

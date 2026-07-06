@@ -23,7 +23,6 @@ from app.core.config import settings
 from app.core.db import SessionLocal
 from app.models.scan import Scan
 from app.models.scan_result import ScanResult
-from app.models.target import Target
 from app.scanning.context import ScanContext
 from app.scanning.pipeline import iter_pipeline
 from app.scanning.registry import all_modules
@@ -155,12 +154,11 @@ async def run_once() -> bool:
         if scan is None:
             return False
         scan_id = scan.id
-        target = await session.get(Target, scan.target_id)
-        host = target.host if target is not None else None
+        host = scan.target_host_snapshot
     # The claim transaction has committed (status="running", lock released);
     # the scan work below runs unlocked so other workers stay free.
 
-    if host is None:
+    if not host:
         logger.error("scan %s: target missing, marking failed", scan_id)
         await _mark_failed(scan_id)
         return True

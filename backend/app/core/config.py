@@ -19,7 +19,10 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://reconai:reconai@localhost:5432/reconai"
     # NoDecode: don't JSON-decode the env value — the validator below splits a
     # comma-separated string (e.g. CORS_ORIGINS=a,b) itself.
-    cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173"]
+    cors_origins: Annotated[list[str], NoDecode] = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
 
     # ---- LLM analysis (OpenRouter, OpenAI-compatible) ----
     openrouter_api_key: str | None = None
@@ -28,6 +31,12 @@ class Settings(BaseSettings):
     # ---- CVE lookup (NVD) ----
     # Optional, but recommended: NVD rate-limits anonymous callers to 5 req/30s.
     nvd_api_key: str | None = None
+
+    # ---- Auth ----
+    # Override in any non-local environment. Used to sign stateless JWTs.
+    auth_jwt_secret: str = "dev-only-change-me"
+    auth_token_expire_minutes: int = 720
+    auth_cookie_secure: bool = False
 
     @field_validator("cors_origins", mode="before")
     @classmethod
