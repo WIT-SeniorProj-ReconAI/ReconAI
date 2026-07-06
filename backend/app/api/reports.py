@@ -1,18 +1,17 @@
-"""Stable web/PDF report export endpoints (Phase 4)."""
+"""Stable PDF report export endpoints."""
 
 from __future__ import annotations
 
 import uuid
 
 from fastapi import APIRouter, HTTPException, Response, status
-from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import CurrentUserDep, SessionDep
 from app.models.report import Report
 from app.models.scan import Scan
-from app.reports.renderer import render_report_html, render_report_pdf
+from app.reports.renderer import render_report_pdf
 
 router = APIRouter(prefix="/api/scans", tags=["reports"])
 
@@ -34,16 +33,6 @@ async def _load_scan_report(
             "report not found; run AI analysis before exporting",
         )
     return scan, scan.report
-
-
-@router.get("/{scan_id}/report", response_class=HTMLResponse)
-async def get_report(
-    scan_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
-) -> HTMLResponse:
-    """Stable browser-friendly report URL for a completed analysis."""
-    scan, report = await _load_scan_report(scan_id, session, user)
-    rendered = render_report_html(scan, report)
-    return HTMLResponse(rendered.html)
 
 
 @router.get("/{scan_id}/report.pdf")

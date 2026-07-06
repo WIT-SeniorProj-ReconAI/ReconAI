@@ -1,0 +1,20 @@
+"""Tests for the curated LLM model catalog."""
+
+from __future__ import annotations
+
+from app.analysis.catalog import DEFAULT_MODEL_ID, MODEL_OPTIONS
+
+
+def test_default_model_is_explicit_and_present() -> None:
+    defaults = [model for model in MODEL_OPTIONS if model.is_default]
+
+    assert [model.id for model in defaults] == ["openai/gpt-4.1-mini"]
+    assert DEFAULT_MODEL_ID == "openai/gpt-4.1-mini"
+
+
+def test_model_catalog_exposes_lab_groups() -> None:
+    by_id = {model.id: model for model in MODEL_OPTIONS}
+
+    assert by_id["anthropic/claude-sonnet-4.6"].lab == "Anthropic"
+    assert by_id["anthropic/claude-sonnet-5"].lab == "Anthropic"
+    assert all(model.lab for model in MODEL_OPTIONS)

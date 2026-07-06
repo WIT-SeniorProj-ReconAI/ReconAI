@@ -148,6 +148,22 @@ def build_report_context(scan: Scan, report: Report) -> dict[str, Any]:
     risk = _clean_str(analysis_report.get("overall_risk"), "Not rated")
     risk_class = risk.lower() if risk.lower() in SEVERITY_ORDER else "info"
 
+    attack_chains = []
+    for item in _as_list(analysis_report.get("attack_chains")):
+        if isinstance(item, dict):
+            title = _clean_str(item.get("title"), "Attack chain")
+            narrative = _clean_str(item.get("narrative"))
+        else:
+            title = "Attack chain"
+            narrative = _clean_str(item)
+        attack_chains.append(
+            {
+                "title": title,
+                "narrative": narrative,
+                "html": _markdown(narrative),
+            }
+        )
+
     return {
         "scan": scan,
         "target": target,
@@ -155,12 +171,7 @@ def build_report_context(scan: Scan, report: Report) -> dict[str, Any]:
         "analysis": payload,
         "report": analysis_report,
         "findings": findings,
-        "attack_chains": [
-            _clean_str(item) for item in _as_list(analysis_report.get("attack_chains"))
-        ],
-        "attack_chain_html": [
-            _markdown(item) for item in _as_list(analysis_report.get("attack_chains"))
-        ],
+        "attack_chains": attack_chains,
         "cve_checks": cve_checks,
         "cve_by_id": cve_by_id,
         "cve_queries": [_clean_str(item) for item in _as_list(payload.get("cve_queries"))],

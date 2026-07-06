@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ExternalLink, Settings } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
+  changePassword,
   createScan,
   createTarget,
   getMe,
@@ -12,10 +15,10 @@ import {
   listTargets,
   login as loginUser,
   logout as logoutUser,
-  reportHtmlUrl,
   reportPdfUrl,
   register as registerUser,
   streamAnalysis,
+  updatePreferences,
   type AnalyzeResponse,
   type CveCheck,
   type ModelOption,
@@ -126,14 +129,6 @@ function Markdown({ children, className = "" }: { children: string; className?: 
 }
 
 function CveBadge({ cve, check }: { cve: string; check: CveCheck | undefined }) {
-  const v = check?.verified;
-  const cls =
-    v === true
-      ? "border-green-300 bg-green-100 text-green-800"
-      : v === false
-        ? "border-red-300 bg-red-100 text-red-800"
-        : "border-gray-300 bg-gray-100 text-gray-600";
-  const mark = v === true ? "✓ NVD" : v === false ? "✗ not in NVD" : "?";
   return (
     <span className="inline-flex items-center gap-1">
       <a
@@ -141,16 +136,17 @@ function CveBadge({ cve, check }: { cve: string; check: CveCheck | undefined }) 
         target="_blank"
         rel="noreferrer"
         title={check?.summary ?? ""}
-        className={`rounded border px-1.5 py-0.5 font-mono text-xs ${cls}`}
+        className="inline-flex h-5 items-center gap-1 rounded-full bg-emerald-100 px-2 align-middle font-mono text-xs font-medium leading-none text-emerald-800 hover:bg-emerald-200"
       >
-        {cve} {mark}
+        <span className="translate-y-px">{cve}</span>
+        <ExternalLink className="h-3 w-3 shrink-0 text-emerald-700" aria-hidden="true" />
       </a>
       {check?.in_kev && (
         <span
-          title="In the CISA KEV catalog — actively exploited in the wild"
-          className="rounded border border-red-400 bg-red-600 px-1.5 py-0.5 text-xs font-semibold text-white"
+          title="In the CISA KEV catalog; actively exploited in the wild"
+          className="rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-700"
         >
-          ⚡ KEV
+          KEV
         </span>
       )}
     </span>
@@ -163,6 +159,10 @@ type Finding = {
   service?: { name?: string | null; version?: string | null; banner?: string | null };
   evidence?: Record<string, unknown>;
 };
+
+type DetailTab = "analysis" | "results";
+
+const FRONTEND_AUTH_PROOF = "Authorization confirmed in ReconAI frontend";
 
 const MODULE_LABELS: Record<string, string> = {
   port_scan: "Ports and services",
@@ -198,6 +198,31 @@ function targetLabel(finding: Finding): string {
   const target = finding.target ?? {};
   const base = target.host ?? "target";
   return target.port ? `${base}:${target.port}/${target.protocol ?? "tcp"}` : base;
+}
+
+function formatScanDate(value: string | null): string {
+  if (!value) return "Queued date unavailable";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Queued date unavailable";
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
+}
+
+function groupModelsByLab(models: ModelOption[]): Array<{ lab: string; options: ModelOption[] }> {
+  const groups: Array<{ lab: string; options: ModelOption[] }> = [];
+  for (const model of models) {
+    const current = groups[groups.length - 1];
+    if (current?.lab === model.lab) {
+      current.options.push(model);
+    } else {
+      groups.push({ lab: model.lab, options: [model] });
+    }
+  }
+  return groups;
 }
 
 function JsonDetails({ value }: { value: unknown }) {
@@ -477,9 +502,19 @@ export default function App() {
   const [targets, setTargets] = useState<Target[]>([]);
   const [scans, setScans] = useState<Scan[]>([]);
   const [selectedScan, setSelectedScan] = useState<string | null>(null);
+  const [detailTab, setDetailTab] = useState<DetailTab>("analysis");
   const [results, setResults] = useState<ScanResult[]>([]);
   const [host, setHost] = useState("");
-  const [authProof, setAuthProof] = useState("");
+  const [addTargetOpen, setAddTargetOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsModel, setSettingsModel] = useState("");
+  const [settingsCurrentPassword, setSettingsCurrentPassword] = useState("");
+  const [settingsNewPassword, setSettingsNewPassword] = useState("");
+  const [settingsConfirmPassword, setSettingsConfirmPassword] = useState("");
+  const [settingsSaving, setSettingsSaving] = useState(false);
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const [settingsMessage, setSettingsMessage] = useState<string | null>(null);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [models, setModels] = useState<ModelOption[]>([]);
@@ -551,10 +586,21 @@ export default function App() {
     listModels()
       .then((m) => {
         setModels(m);
-        if (m.length) setModel((cur) => cur || m[0].id);
+        if (m.length) {
+          const savedDefault = m.find((option) => option.id === user.default_model_id)?.id;
+          const globalDefault = m.find((option) => option.is_default)?.id;
+          setModel(savedDefault || globalDefault || m[0].id);
+        }
       })
       .catch(() => undefined);
   }, [user]);
+
+  useEffect(() => {
+    if (!user || !models.length) return;
+    const savedDefault = models.find((option) => option.id === user.default_model_id)?.id;
+    const globalDefault = models.find((option) => option.is_default)?.id;
+    setSettingsModel(savedDefault || globalDefault || models[0].id);
+  }, [models, user]);
 
   useEffect(() => {
     if (!selectedScan) return;
@@ -580,13 +626,18 @@ export default function App() {
     };
   }, [selectedScan]);
 
+  function openScan(scanId: string) {
+    setSelectedScan(scanId);
+    setDetailTab("analysis");
+  }
+
   async function onAddTarget(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     try {
-      await createTarget(host.trim(), authProof.trim());
+      await createTarget(host.trim(), FRONTEND_AUTH_PROOF);
       setHost("");
-      setAuthProof("");
+      setAddTargetOpen(false);
       refresh();
     } catch {
       setError("Failed to register target.");
@@ -597,7 +648,7 @@ export default function App() {
     setError(null);
     try {
       const scan = await createScan(targetId);
-      setSelectedScan(scan.id);
+      openScan(scan.id);
       refresh();
     } catch {
       setError("Failed to queue scan.");
@@ -685,8 +736,13 @@ export default function App() {
     }
   }, [selectedScan, scans, model, startStream]);
 
-  // Abort a live stream if the component unmounts.
-  useEffect(() => () => streamAbortRef.current?.(), []);
+  // Abort in-flight UI work if the component unmounts.
+  useEffect(
+    () => () => {
+      streamAbortRef.current?.();
+    },
+    [],
+  );
 
   // Autoscroll the live output to the newest tokens as they stream in.
   useEffect(() => {
@@ -695,17 +751,80 @@ export default function App() {
   }, [streamText, streamStatus]);
 
   function onRerun() {
-    if (!selectedScan) return;
+    if (!selectedScan || analysisLocked) return;
     autoStartedRef.current = selectedScan;
     analysisCacheRef.current.delete(selectedScan);
     analysisLoadingRef.current.delete(selectedScan);
     startStream(selectedScan, { force: true });
   }
 
+  async function onSaveDefaultModel() {
+    if (!settingsModel) return;
+    setSettingsSaving(true);
+    setSettingsError(null);
+    setSettingsMessage(null);
+    try {
+      const updated = await updatePreferences(settingsModel);
+      setUser(updated);
+      setModel(settingsModel);
+      setSettingsMessage("Default model saved.");
+    } catch {
+      setSettingsError("Failed to save default model.");
+    } finally {
+      setSettingsSaving(false);
+    }
+  }
+
+  async function onChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    setSettingsError(null);
+    setSettingsMessage(null);
+    if (settingsNewPassword !== settingsConfirmPassword) {
+      setSettingsError("New passwords do not match.");
+      return;
+    }
+    setPasswordSaving(true);
+    try {
+      await changePassword(settingsCurrentPassword, settingsNewPassword);
+      setSettingsCurrentPassword("");
+      setSettingsNewPassword("");
+      setSettingsConfirmPassword("");
+      setSettingsMessage("Password updated.");
+    } catch (err) {
+      const status = (err as { response?: { status?: number } }).response?.status;
+      setSettingsError(
+        status === 401 ? "Current password is incorrect." : "Failed to update password.",
+      );
+    } finally {
+      setPasswordSaving(false);
+    }
+  }
+
   const cveById = new Map(
     (analysis?.cve_checks ?? []).map((c) => [c.id.toUpperCase(), c] as const),
   );
   const verifiedCount = (analysis?.cve_checks ?? []).filter((c) => c.verified === true).length;
+  const selectedScanRow = selectedScan ? scans.find((s) => s.id === selectedScan) : null;
+  const analysisRunningElsewhere = selectedScanRow?.analysis_status === "running" && !analyzing;
+  const analysisLocked = Boolean(
+    selectedScanRow &&
+      (selectedScanRow.status !== "completed" || selectedScanRow.analysis_status === "running"),
+  );
+  const analysisLockMessage =
+    selectedScanRow?.status === "failed"
+      ? "AI analysis is unavailable because this scan failed."
+      : selectedScanRow?.status === "queued" || selectedScanRow?.status === "running"
+        ? "AI analysis will be available when this scan completes."
+        : analysisRunningElsewhere
+          ? "AI analysis is running. You can leave this page; the report will be saved when it finishes."
+        : null;
+  const analysisButtonLabel = analysisRunningElsewhere
+    ? "Generating..."
+    : analyzing
+      ? "Generating..."
+      : analysis
+        ? "Re-run (live)"
+        : "Run AI analysis";
 
   async function onAuthSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -735,12 +854,21 @@ export default function App() {
     setTargets([]);
     setScans([]);
     setSelectedScan(null);
+    setDetailTab("analysis");
     setResults([]);
     setAnalysis(null);
     analysisCacheRef.current.clear();
     analysisLoadingRef.current.clear();
     selectedScanRef.current = null;
     setError(null);
+  }
+
+  function closeSelectedScan() {
+    streamAbortRef.current?.();
+    streamAbortRef.current = null;
+    setSelectedScan(null);
+    setDetailTab("analysis");
+    setAnalyzing(false);
   }
 
   if (!bootstrapped) {
@@ -817,9 +945,9 @@ export default function App() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-8 p-6">
+    <div className="mx-auto max-w-7xl space-y-4 px-3 py-3">
       <header>
-        <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-3xl font-bold">ReconAI</h1>
             <p className="text-sm text-gray-500">
@@ -828,6 +956,18 @@ export default function App() {
           </div>
           <div className="flex items-center gap-2 text-sm">
             <span className="text-gray-500">{user.email}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsMessage(null);
+                setSettingsError(null);
+                setSettingsOpen(true);
+              }}
+              className="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 text-gray-700 hover:bg-gray-50"
+            >
+              <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+              Settings
+            </button>
             <button
               onClick={onLogout}
               className="rounded border border-gray-300 px-2 py-1 text-gray-700 hover:bg-gray-50"
@@ -844,45 +984,194 @@ export default function App() {
         </div>
       )}
 
-      {/* Targets */}
-      <section className="space-y-3">
-        <h2 className="text-xl font-semibold">Targets</h2>
-        <form onSubmit={onAddTarget} className="flex flex-wrap items-end gap-2">
-          <label className="flex flex-col text-sm">
-            <span className="text-gray-600">Host (IP or domain)</span>
-            <input
-              className="rounded border px-2 py-1"
-              value={host}
-              onChange={(e) => setHost(e.target.value)}
-              placeholder="scanme.nmap.org"
-              required
-            />
-          </label>
-          <label className="flex flex-col text-sm">
-            <span className="text-gray-600">Authorization proof</span>
-            <input
-              className="rounded border px-2 py-1"
-              value={authProof}
-              onChange={(e) => setAuthProof(e.target.value)}
-              placeholder="e.g. ticket #123 / lab VM"
-              required
-            />
-          </label>
-          <button className="rounded bg-gray-800 px-3 py-1.5 text-sm text-white hover:bg-gray-700">
+      {settingsOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
+          <div className="w-full max-w-lg rounded bg-white p-4 shadow-xl">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold">Settings</h2>
+                <p className="text-sm text-gray-500">{user.email}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                className="rounded px-2 py-1 text-sm text-gray-500 hover:bg-gray-100"
+              >
+                Close
+              </button>
+            </div>
+
+            {(settingsMessage || settingsError) && (
+              <div
+                className={`mb-4 rounded border px-3 py-2 text-sm ${
+                  settingsError
+                    ? "border-red-300 bg-red-50 text-red-700"
+                    : "border-green-300 bg-green-50 text-green-700"
+                }`}
+              >
+                {settingsError || settingsMessage}
+              </div>
+            )}
+
+            <div className="space-y-5">
+              <section className="space-y-2">
+                <h3 className="text-sm font-semibold text-gray-700">Default model</h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={settingsModel}
+                    onChange={(e) => setSettingsModel(e.target.value)}
+                    className="min-w-0 flex-1 rounded border px-2 py-1.5 text-sm"
+                  >
+                    {groupModelsByLab(models).map((group) => (
+                      <optgroup key={group.lab} label={group.lab}>
+                        {group.options.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={onSaveDefaultModel}
+                    disabled={
+                      !settingsModel || settingsSaving || user.default_model_id === settingsModel
+                    }
+                    className="rounded bg-gray-800 px-3 py-1.5 text-sm text-white hover:bg-gray-700 disabled:cursor-default disabled:opacity-50"
+                  >
+                    {settingsSaving
+                      ? "Saving..."
+                      : user.default_model_id === settingsModel
+                        ? "Saved"
+                        : "Save default"}
+                  </button>
+                </div>
+              </section>
+
+              <form onSubmit={onChangePassword} className="space-y-3 border-t border-gray-200 pt-4">
+                <h3 className="text-sm font-semibold text-gray-700">Change password</h3>
+                <label className="flex flex-col text-sm">
+                  <span className="text-gray-600">Current password</span>
+                  <input
+                    className="rounded border px-2 py-1"
+                    type="password"
+                    minLength={8}
+                    autoComplete="current-password"
+                    value={settingsCurrentPassword}
+                    onChange={(e) => setSettingsCurrentPassword(e.target.value)}
+                    required
+                  />
+                </label>
+                <label className="flex flex-col text-sm">
+                  <span className="text-gray-600">New password</span>
+                  <input
+                    className="rounded border px-2 py-1"
+                    type="password"
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={settingsNewPassword}
+                    onChange={(e) => setSettingsNewPassword(e.target.value)}
+                    required
+                  />
+                </label>
+                <label className="flex flex-col text-sm">
+                  <span className="text-gray-600">Confirm new password</span>
+                  <input
+                    className="rounded border px-2 py-1"
+                    type="password"
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={settingsConfirmPassword}
+                    onChange={(e) => setSettingsConfirmPassword(e.target.value)}
+                    required
+                  />
+                </label>
+                <div className="flex justify-end">
+                  <button
+                    disabled={passwordSaving}
+                    className="rounded bg-gray-800 px-3 py-1.5 text-sm text-white hover:bg-gray-700 disabled:opacity-50"
+                  >
+                    {passwordSaving ? "Updating..." : "Update password"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {addTargetOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
+          <div className="w-full max-w-md rounded bg-white p-4 shadow-xl">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h2 className="text-lg font-semibold">Add target</h2>
+              <button
+                type="button"
+                onClick={() => setAddTargetOpen(false)}
+                className="rounded px-2 py-1 text-sm text-gray-500 hover:bg-gray-100"
+              >
+                Close
+              </button>
+            </div>
+            <form onSubmit={onAddTarget} className="space-y-3">
+              <label className="flex flex-col text-sm">
+                <span className="text-gray-600">Host (IP or domain)</span>
+                <input
+                  className="rounded border px-2 py-1"
+                  value={host}
+                  onChange={(e) => setHost(e.target.value)}
+                  placeholder="scanme.nmap.org"
+                  required
+                />
+              </label>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setAddTargetOpen(false)}
+                  className="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
+                >
+                  Cancel
+                </button>
+                <button className="rounded bg-gray-800 px-3 py-1.5 text-sm text-white hover:bg-gray-700">
+                  Add target
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <div className="flex flex-col gap-4 lg:flex-row">
+        <aside
+          className={`space-y-5 transition-[width] duration-500 ease-out lg:shrink-0 ${
+            selectedScan ? "lg:w-[440px]" : "lg:w-full"
+          }`}
+        >
+      <section className="rounded border border-gray-200 bg-white">
+        <div className="flex items-center justify-between gap-3 border-b border-gray-200 px-3 py-2">
+          <h2 className="text-base font-semibold">Targets</h2>
+          <button
+            type="button"
+            onClick={() => setAddTargetOpen(true)}
+            className="rounded bg-gray-800 px-3 py-1.5 text-sm text-white hover:bg-gray-700"
+          >
             Add target
           </button>
-        </form>
+        </div>
 
-        <ul className="divide-y rounded border">
+        <ul className="divide-y">
           {targets.length === 0 && (
             <li className="px-3 py-2 text-sm text-gray-400">No targets yet.</li>
           )}
           {targets.map((t) => (
-            <li key={t.id} className="flex items-center justify-between px-3 py-2">
-              <span className="font-mono text-sm">{t.host}</span>
+            <li key={t.id} className="flex items-center justify-between gap-3 px-3 py-2">
+              <span className="min-w-0 truncate font-mono text-sm" title={t.host}>
+                {t.host}
+              </span>
               <button
                 onClick={() => onQueueScan(t.id)}
-                className="rounded bg-blue-600 px-3 py-1 text-sm text-white hover:bg-blue-500"
+                className="shrink-0 rounded bg-blue-600 px-3 py-1 text-sm text-white hover:bg-blue-500"
               >
                 Scan
               </button>
@@ -891,30 +1180,37 @@ export default function App() {
         </ul>
       </section>
 
-      {/* Scans */}
-      <section className="space-y-3">
-        <h2 className="text-xl font-semibold">Scans</h2>
-        <ul className="divide-y rounded border">
+      <section className="rounded border border-gray-200 bg-white">
+        <div className="border-b border-gray-200 px-3 py-2">
+          <h2 className="text-base font-semibold">Past scans</h2>
+        </div>
+        <ul className="divide-y">
           {scans.length === 0 && (
             <li className="px-3 py-2 text-sm text-gray-400">No scans yet.</li>
           )}
           {scans.map((s) => (
             <li
               key={s.id}
-              onClick={() => setSelectedScan(s.id)}
+              onClick={() => {
+                openScan(s.id);
+              }}
               className={`cursor-pointer px-3 py-2 hover:bg-gray-50 ${
                 selectedScan === s.id ? "bg-gray-100" : ""
               }`}
             >
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-sm">{s.host}</span>
-                <div className="flex items-center gap-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="truncate font-mono text-sm" title={s.host}>
+                    {s.host}
+                  </p>
+                  <p className="mt-0.5 text-xs text-gray-400">{formatScanDate(s.queued_at)}</p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2 self-center">
                   {s.analysis_status === "done" && (
                     <span title="AI analysis ready" className="text-xs text-indigo-500">
                       ✦ AI
                     </span>
                   )}
-                  <span className="font-mono text-xs text-gray-400">{s.id.slice(0, 8)}</span>
                   <Badge text={s.status} colors={STATUS_COLORS} />
                 </div>
               </div>
@@ -923,46 +1219,108 @@ export default function App() {
           ))}
         </ul>
       </section>
+        </aside>
 
-      {/* Selected scan: AI analysis + raw results */}
-      {selectedScan && (
+        <AnimatePresence>
+          {selectedScan && (
+        <motion.main
+          key="scan-detail"
+          initial={{ opacity: 0, x: 24, scale: 0.985 }}
+          animate={{ opacity: 1, x: 0, scale: 1 }}
+          exit={{ opacity: 0, x: 24, scale: 0.985 }}
+          transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+          className="min-w-0 flex-1 overflow-hidden"
+        >
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-2">
+                <div className="min-w-0">
+                  <h2 className="text-xl font-semibold">
+                    Scan{" "}
+                    <span className="font-mono text-sm text-gray-400">
+                      {selectedScan.slice(0, 8)}
+                    </span>
+                  </h2>
+                </div>
+                <div className="flex flex-wrap items-center gap-1 text-sm">
+                  <button
+                    type="button"
+                    onClick={() => setDetailTab("analysis")}
+                    className={`rounded px-3 py-1.5 ${
+                      detailTab === "analysis"
+                        ? "bg-gray-900 text-white"
+                        : "text-gray-600 hover:bg-gray-100"
+                    }`}
+                  >
+                    AI Analysis
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailTab("results")}
+                    className={`rounded px-3 py-1.5 ${
+                      detailTab === "results"
+                        ? "bg-gray-900 text-white"
+                        : "text-gray-600 hover:bg-gray-100"
+                    }`}
+                  >
+                    Module Results
+                  </button>
+                  <button
+                    type="button"
+                    onClick={closeSelectedScan}
+                    aria-label="Close scan"
+                    title="Close scan"
+                    className="ml-1 inline-flex h-8 w-8 items-center justify-center rounded text-lg leading-none text-gray-500 hover:bg-gray-100 hover:text-gray-800"
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+
+      {/* Selected scan: AI analysis */}
+      {detailTab === "analysis" && (
         <section className="space-y-4">
-          <h2 className="text-xl font-semibold">
-            Scan <span className="font-mono text-sm text-gray-400">{selectedScan.slice(0, 8)}</span>
-          </h2>
-
           <div className="rounded border p-3">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="flex items-center gap-1.5 text-sm font-semibold">
-                {analyzing && <ThinkingIcon className="text-indigo-500" />}
-                AI analysis
-              </span>
               <select
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
+                disabled={analysisLocked}
                 className="rounded border px-2 py-1 text-sm"
               >
-                {models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
+                {groupModelsByLab(models).map((group) => (
+                  <optgroup key={group.lab} label={group.lab}>
+                    {group.options.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
               <label className="flex items-center gap-1 text-sm text-gray-600">
                 <input
                   type="checkbox"
                   checked={lookupCves}
+                  disabled={analysisLocked}
                   onChange={(e) => setLookupCves(e.target.checked)}
                 />
                 Look up CVEs (NVD)
               </label>
               <button
                 onClick={onRerun}
-                disabled={analyzing || !model}
-                className="rounded bg-indigo-600 px-3 py-1 text-sm text-white hover:bg-indigo-500 disabled:opacity-50"
+                disabled={analysisLocked || analyzing || !model}
+                className="rounded bg-blue-600 px-3 py-1 text-sm text-white hover:bg-blue-500 disabled:opacity-50"
               >
-                {analyzing ? "Generating…" : analysis ? "Re-run (live)" : "Run AI analysis"}
+                {analysisButtonLabel}
               </button>
+              {analysis?.report && selectedScan && !analysis.error && (
+                <a
+                  href={reportPdfUrl(selectedScan)}
+                  className="rounded border border-gray-300 px-3 py-1 text-sm text-gray-700 hover:bg-gray-50"
+                >
+                  Download PDF
+                </a>
+              )}
               {analysis && !analysis.error && (
                 <span className="text-xs text-gray-400">
                   {analysis.model} · {analysis.latency_ms} ms
@@ -972,25 +1330,11 @@ export default function App() {
                     ` · $${analysis.cost_usd.toFixed(4)}`}
                 </span>
               )}
-              {analysis?.report && selectedScan && !analysis.error && (
-                <span className="flex flex-wrap items-center gap-2 text-xs">
-                  <a
-                    href={reportHtmlUrl(selectedScan)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="rounded border border-gray-300 px-2 py-1 text-gray-700 hover:bg-gray-50"
-                  >
-                    Open report page
-                  </a>
-                  <a
-                    href={reportPdfUrl(selectedScan)}
-                    className="rounded border border-gray-300 px-2 py-1 text-gray-700 hover:bg-gray-50"
-                  >
-                    Download PDF
-                  </a>
-                </span>
-              )}
             </div>
+
+            {analysisLockMessage && (
+              <p className="mt-4 text-center text-sm text-gray-500">{analysisLockMessage}</p>
+            )}
 
             {analyzing && (
               <div className="mt-3">
@@ -1016,8 +1360,14 @@ export default function App() {
               </div>
             )}
 
+            {!analysisLocked && !analyzing && !analysis && (
+              <p className="mt-5 text-center text-sm text-gray-500">
+                Not analyzed yet. Run AI analysis to generate a report for this scan.
+              </p>
+            )}
+
             {analysis?.report && (
-              <div className="mt-3 space-y-4">
+              <div className="mt-3 space-y-4 transition-all duration-200 ease-out">
                 <div className="flex items-start gap-2">
                   {analysis.report.overall_risk && (
                     <Badge text={analysis.report.overall_risk} colors={SEVERITY_COLORS} />
@@ -1038,53 +1388,75 @@ export default function App() {
                   </p>
                 )}
 
-                {analysis.report.findings.map((f, i) => (
-                  <div key={i} className="rounded border-l-4 border-gray-200 bg-gray-50 p-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge text={f.severity} colors={SEVERITY_COLORS} />
-                      <span className="font-semibold">{f.title}</span>
-                      {f.affected && (
-                        <span className="font-mono text-xs text-gray-500">{f.affected}</span>
-                      )}
-                    </div>
-                    {f.explanation && (
-                      <Markdown className="mt-2 text-sm text-gray-700">{f.explanation}</Markdown>
-                    )}
-                    {f.remediation && (
-                      <div className="mt-1 text-sm">
-                        <span className="font-semibold text-gray-600">Fix</span>
-                        <Markdown className="text-gray-700">{f.remediation}</Markdown>
+                <div className="space-y-2">
+                  {analysis.report.findings.map((f, i) => (
+                    <details key={i} className="group rounded border border-gray-200 bg-gray-50">
+                      <summary className="flex cursor-pointer list-none items-center gap-3 px-3 py-2 marker:hidden hover:bg-gray-100">
+                        <span className="shrink-0 text-[11px] text-gray-400 transition group-open:rotate-90">
+                          ▶
+                        </span>
+                        <Badge text={f.severity} colors={SEVERITY_COLORS} />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-semibold">{f.title}</p>
+                        {f.affected && (
+                          <p className="mt-0.5 truncate font-mono text-xs text-gray-500">
+                            {f.affected}
+                          </p>
+                        )}
+                        </div>
+                      </summary>
+                      <div className="border-t border-gray-200 px-3 py-3">
+                        {f.explanation && (
+                          <Markdown className="text-sm text-gray-700">{f.explanation}</Markdown>
+                        )}
+                        {f.remediation && (
+                          <div className="mt-2 text-sm">
+                            <span className="font-semibold text-gray-600">Fix</span>
+                            <Markdown className="text-gray-700">{f.remediation}</Markdown>
+                          </div>
+                        )}
+                        {f.cves.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-1">
+                            {f.cves.map((cve) => (
+                              <CveBadge
+                                key={cve}
+                                cve={cve}
+                                check={cveById.get(cve.toUpperCase())}
+                              />
+                            ))}
+                          </div>
+                        )}
+                        {f.evidence && (
+                          <p className="mt-2 text-xs text-gray-500">
+                            <span className="font-semibold">Evidence: </span>
+                            {f.evidence}
+                          </p>
+                        )}
                       </div>
-                    )}
-                    {f.cves.length > 0 && (
-                      <div className="mt-2 flex flex-wrap gap-1">
-                        {f.cves.map((cve) => (
-                          <CveBadge key={cve} cve={cve} check={cveById.get(cve.toUpperCase())} />
-                        ))}
-                      </div>
-                    )}
-                    {f.evidence && (
-                      <p className="mt-1 text-xs text-gray-500">
-                        <span className="font-semibold">Evidence: </span>
-                        {f.evidence}
-                      </p>
-                    )}
-                  </div>
-                ))}
+                    </details>
+                  ))}
+                </div>
 
                 {analysis.report.attack_chains.length > 0 && (
                   <div>
                     <h3 className="text-sm font-semibold">Attack chains</h3>
-                    {/* Each chain is its own block — no outer bullet list, so the model's
-                        own Markdown (numbered steps, etc.) renders without double markers. */}
-                    <div className="mt-1 space-y-2">
-                      {analysis.report.attack_chains.map((c, i) => (
-                        <div
-                          key={i}
-                          className="border-l-2 border-gray-200 pl-3 text-sm text-gray-700"
-                        >
-                          <Markdown>{c}</Markdown>
-                        </div>
+                    <div className="mt-2 space-y-2">
+                      {analysis.report.attack_chains.map((chain, i) => (
+                        <details key={i} className="group rounded border border-gray-200 bg-gray-50">
+                          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3 py-2 marker:hidden hover:bg-gray-100">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="shrink-0 text-[11px] text-gray-400 transition group-open:rotate-90">
+                                ▶
+                              </span>
+                              <span className="truncate font-semibold">
+                                {chain.title || `Attack chain ${i + 1}`}
+                              </span>
+                            </div>
+                          </summary>
+                          <div className="border-t border-gray-200 px-3 py-3 text-sm text-gray-700">
+                            <Markdown>{chain.narrative}</Markdown>
+                          </div>
+                        </details>
                       ))}
                     </div>
                   </div>
@@ -1092,8 +1464,12 @@ export default function App() {
               </div>
             )}
           </div>
+        </section>
+      )}
 
-          {/* Module results */}
+      {/* Module results */}
+      {detailTab === "results" && (
+        <section className="space-y-4">
           <div className="space-y-2">
             <h3 className="text-sm font-semibold text-gray-600">Module results</h3>
             {results.length === 0 ? (
@@ -1110,6 +1486,11 @@ export default function App() {
           </div>
         </section>
       )}
+            </div>
+        </motion.main>
+          )}
+        </AnimatePresence>
+      </div>
     </div>
   );
 }

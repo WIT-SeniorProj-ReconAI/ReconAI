@@ -79,6 +79,16 @@ class UserOut(BaseModel):
 
     id: uuid.UUID
     email: str
+    default_model_id: str | None = None
+
+
+class UserPreferencesUpdate(BaseModel):
+    default_model_id: str | None = Field(default=None, min_length=1)
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(min_length=8)
+    new_password: str = Field(min_length=8)
 
 
 class AuthOut(BaseModel):

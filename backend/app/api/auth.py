@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Response, status
 from sqlalchemy import select
 
+from app.analysis.catalog import MODEL_OPTIONS
 from app.api.deps import CurrentUserDep, SessionDep
 from app.core.config import settings
 from app.core.security import (
@@ -17,9 +18,11 @@ from app.core.security import (
     verify_password,
 )
 from app.models.user import User
-from app.schemas import AuthOut, AuthRequest, UserOut
+from app.schemas import AuthOut, AuthRequest, PasswordChangeRequest, UserOut, UserPreferencesUpdate
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+MODEL_IDS = {model.id for model in MODEL_OPTIONS}
 
 
 def _set_auth_cookies(response: Response, token: str, csrf_token: str) -> None:
@@ -91,6 +94,29 @@ async def login(payload: AuthRequest, session: SessionDep, response: Response) -
 @router.get("/me", response_model=UserOut)
 async def me(user: CurrentUserDep) -> User:
     return user
+
+
+@router.patch("/me/preferences", response_model=UserOut)
+async def update_preferences(
+    payload: UserPreferencesUpdate, session: SessionDep, user: CurrentUserDep
+) -> User:
+    if payload.default_model_id is not None and payload.default_model_id not in MODEL_IDS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "unknown model")
+    user.default_model_id = payload.default_model_id
+    await session.commit()
+    await session.refresh(user)
+    return user
+
+
+@router.post("/me/password", status_code=status.HTTP_204_NO_CONTENT)
+async def change_password(
+    payload: PasswordChangeRequest, session: SessionDep, user: CurrentUserDep
+) -> Response:
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid current password")
+    user.password_hash = hash_password(payload.new_password)
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)

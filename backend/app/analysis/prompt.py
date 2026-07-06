@@ -57,19 +57,28 @@ prose before or after it — matching exactly this shape:
       "cves": ["CVE-YYYY-NNNNN"]
     }
   ],
-  "attack_chains": ["<narrative combining findings>"]
+  "attack_chains": [
+    {
+      "title": "<short plain-English chain title>",
+      "narrative": "<narrative combining findings>"
+    }
+  ]
 }
 
 Order findings by severity, most severe first. Use an empty "cves" array when \
 none apply. If there are no meaningful findings, return an empty "findings" array \
-and explain why in the summary.
+and explain why in the summary. If there are multiple realistic attack paths, \
+return each as its own object in "attack_chains"; do not combine unrelated chains \
+into one long string. Keep attack chain titles short and specific, such as \
+"Outdated web app to shell access" or "DNS exposure to admin panel discovery".
 
-Formatting: the "summary", "explanation", "remediation", and "attack_chains" text \
+Formatting: the "summary", "explanation", "remediation", and attack chain \
+"narrative" text \
 is rendered as Markdown in the UI, so use light Markdown to aid readability — \
 **bold** for key terms, `inline code` for service names, versions, ports, file \
 paths and CVE ids, and `-` bullet lists for multi-step remediations. Keep each \
 value a valid JSON string (escape newlines as \\n). Do NOT use Markdown in \
-"title", "severity", "affected", or "cves".\
+finding "title", attack chain "title", "severity", "affected", or "cves".\
 """
 
 _WITH_TOOL = """\

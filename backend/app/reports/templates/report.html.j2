@@ -157,8 +157,11 @@
       {% if attack_chains %}
         <section>
           <h2>Attack chains</h2>
-          {% for chain in attack_chain_html %}
-            <div class="chain">{{ chain }}</div>
+          {% for chain in attack_chains %}
+            <div class="chain">
+              <h3>{{ chain.title }}</h3>
+              {{ chain.html }}
+            </div>
           {% endfor %}
         </section>
       {% endif %}

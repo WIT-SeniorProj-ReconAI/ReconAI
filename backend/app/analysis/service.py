@@ -8,6 +8,7 @@ fabricated identifier is caught even if it came from the model's memory (§4).
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 import uuid
@@ -28,6 +29,8 @@ from app.analysis.prompt import build_system_prompt, build_user_prompt
 from app.analysis.schema import AnalysisReport, AnalyzeResponse, CveCheck
 from app.core.db import SessionLocal
 from app.models.scan import Scan
+
+logger = logging.getLogger("reconai.analysis")
 
 _CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.IGNORECASE)
 _MAX_CVE_CHECKS = 15
@@ -173,6 +176,44 @@ async def analyze_scan(
         error=error,
         raw=content if error else None,
     )
+
+
+async def finish_claimed_analysis(
+    scan_id: uuid.UUID, model: str, lookup_cves: bool = True
+) -> AnalyzeResponse | None:
+    """Finish and persist an analysis after ``analysis_status`` has been claimed.
+
+    Used when a live SSE client disconnects after claiming the analysis. The work
+    continues headlessly so the report is still saved for refresh/revisit.
+    """
+    async with SessionLocal() as session:
+        status_row = (
+            await session.execute(select(Scan.analysis_status).where(Scan.id == scan_id))
+        ).scalar_one_or_none()
+        if status_row != "running":
+            return None
+
+    response: AnalyzeResponse | None = None
+    try:
+        async with SessionLocal() as session:
+            response = await analyze_scan(session, scan_id, model, lookup_cves)
+    except Exception:  # noqa: BLE001 — persistence status is updated below
+        logger.exception("scan %s: disconnected analysis errored", scan_id)
+
+    async with SessionLocal() as session, session.begin():
+        status_row = (
+            await session.execute(select(Scan.analysis_status).where(Scan.id == scan_id))
+        ).scalar_one_or_none()
+        if status_row != "running":
+            return response
+        if response is not None and response.report is not None and not response.error:
+            await persist_analysis(session, scan_id, response)
+            await set_analysis_status(session, scan_id, "done")
+            logger.info("scan %s: disconnected analysis persisted", scan_id)
+        else:
+            await set_analysis_status(session, scan_id, "failed")
+            logger.warning("scan %s: disconnected analysis produced no report", scan_id)
+    return response
 
 
 async def analyze_scan_stream(
