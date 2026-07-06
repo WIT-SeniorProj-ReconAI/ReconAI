@@ -19,6 +19,7 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String, nullable=False)
+    default_model_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
     targets: Mapped[list[Target]] = relationship(
         back_populates="user", cascade="all, delete-orphan"

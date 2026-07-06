@@ -13,12 +13,48 @@ export type Scan = {
   target_id: string;
   host: string;
   status: string;
+  queued_at: string | null;
   started_at: string | null;
   completed_at: string | null;
   modules_total: number | null;
   modules_done: number;
   analysis_status: string; // none | running | done | failed
 };
+
+export type User = {
+  id: string;
+  email: string;
+  default_model_id: string | null;
+};
+
+export type AuthResponse = {
+  user: User;
+  access_token: string;
+  token_type: "bearer";
+};
+
+export const register = (email: string, password: string) =>
+  api.post<AuthResponse>("/api/auth/register", { email, password }).then((r) => r.data);
+
+export const login = (email: string, password: string) =>
+  api.post<AuthResponse>("/api/auth/login", { email, password }).then((r) => r.data);
+
+export const getMe = () => api.get<User>("/api/auth/me").then((r) => r.data);
+
+export const logout = () => api.post<void>("/api/auth/logout").then((r) => r.data);
+
+export const updatePreferences = (defaultModelId: string | null) =>
+  api
+    .patch<User>("/api/auth/me/preferences", { default_model_id: defaultModelId })
+    .then((r) => r.data);
+
+export const changePassword = (currentPassword: string, newPassword: string) =>
+  api
+    .post<void>("/api/auth/me/password", {
+      current_password: currentPassword,
+      new_password: newPassword,
+    })
+    .then((r) => r.data);
 
 export type ScanResult = {
   id: string;
@@ -44,7 +80,7 @@ export const getScanResults = (scanId: string) =>
 
 // ---- AI analysis ----
 
-export type ModelOption = { id: string; label: string };
+export type ModelOption = { id: string; label: string; lab: string; is_default: boolean };
 
 export type AnalysisFinding = {
   title: string;
@@ -56,11 +92,16 @@ export type AnalysisFinding = {
   cves: string[];
 };
 
+export type AnalysisAttackChain = {
+  title: string;
+  narrative: string;
+};
+
 export type AnalysisReport = {
   summary: string;
   overall_risk: string | null;
   findings: AnalysisFinding[];
-  attack_chains: string[];
+  attack_chains: AnalysisAttackChain[];
 };
 
 export type CveCheck = {
@@ -104,8 +145,6 @@ export type AnalysisState = {
 export const getAnalysis = (scanId: string) =>
   api.get<AnalysisState>(`/api/scans/${scanId}/analysis`).then((r) => r.data);
 
-export const reportHtmlUrl = (scanId: string) => `${baseURL}/api/scans/${scanId}/report`;
-
 export const reportPdfUrl = (scanId: string) => `${baseURL}/api/scans/${scanId}/report.pdf`;
 
 // ---- Live streaming analysis (SSE over fetch) ----
@@ -136,7 +175,7 @@ export function streamAnalysis(
 
   (async () => {
     try {
-      const resp = await fetch(url, { signal: ctrl.signal });
+      const resp = await fetch(url, { signal: ctrl.signal, credentials: "include" });
       if (!resp.ok || !resp.body) {
         let detail = `analysis failed (${resp.status})`;
         try {

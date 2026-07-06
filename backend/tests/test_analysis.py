@@ -6,9 +6,43 @@ from app.analysis.schema import AnalysisFinding, AnalysisReport
 from app.analysis.service import _cited_cves, _parse_report
 
 
-def test_attack_chains_string_is_coerced_to_list() -> None:
+def test_attack_chains_string_is_coerced_to_titled_chain() -> None:
     report = AnalysisReport.model_validate({"summary": "s", "attack_chains": "one chain"})
-    assert report.attack_chains == ["one chain"]
+    assert len(report.attack_chains) == 1
+    assert report.attack_chains[0].title == "one chain"
+    assert report.attack_chains[0].narrative == "one chain"
+
+
+def test_attack_chain_objects_are_preserved() -> None:
+    report = AnalysisReport.model_validate(
+        {
+            "summary": "s",
+            "attack_chains": [
+                {"title": "Web shell path", "narrative": "Exploit web vuln, then pivot."}
+            ],
+        }
+    )
+    assert report.attack_chains[0].title == "Web shell path"
+    assert report.attack_chains[0].narrative == "Exploit web vuln, then pivot."
+
+
+def test_combined_attack_chain_string_splits_on_explicit_headings() -> None:
+    report = AnalysisReport.model_validate(
+        {
+            "summary": "s",
+            "attack_chains": (
+                "Attack chain 1: Web app to shell\n"
+                "- Exploit the web service.\n\n"
+                "Attack chain 2: DNS leak to admin discovery\n"
+                "- Use DNS data to find the panel."
+            ),
+        }
+    )
+    assert [chain.title for chain in report.attack_chains] == [
+        "Web app to shell",
+        "DNS leak to admin discovery",
+    ]
+    assert "Exploit the web service" in report.attack_chains[0].narrative
 
 
 def test_finding_nonstring_fields_are_stringified() -> None:

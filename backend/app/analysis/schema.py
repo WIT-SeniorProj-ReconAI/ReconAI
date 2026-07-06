@@ -9,9 +9,10 @@ validators below coerce the common variants instead of failing.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # Kept as plain strings (not an enum) so a model returning slightly different
 # casing/wording doesn't fail validation; the UI normalizes for display.
@@ -25,6 +26,41 @@ def _to_str(value: Any) -> Any:
     if isinstance(value, bool | int | float):
         return str(value)
     return json.dumps(value, default=str)
+
+
+def _title_from_chain(text: str) -> str:
+    """Best-effort fallback title for legacy string-only attack chains."""
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        line = re.sub(r"^#+\s*", "", line)
+        line = re.sub(r"^\d+[\).]\s*", "", line)
+        line = re.sub(r"^\*\*(.+?)\*\*:?\s*", r"\1", line)
+        line = line.strip(" -*:")
+        if line:
+            return line[:80]
+    return "Attack chain"
+
+
+def _split_chain_string(text: str) -> list[dict[str, str]] | None:
+    """Split legacy combined chain text only when it has explicit chain headings."""
+    matches = list(
+        re.finditer(
+            r"(?im)^(?:#{1,6}\s*)?(?:\*\*)?(?:attack\s+chain|chain)\s+\d+[:.)-]?\s*(.*?)(?:\*\*)?\s*$",
+            text,
+        )
+    )
+    if len(matches) < 2:
+        return None
+
+    chains: list[dict[str, str]] = []
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        narrative = text[match.start() : end].strip()
+        title = match.group(1).strip(" -*:") or _title_from_chain(narrative)
+        chains.append({"title": title, "narrative": narrative})
+    return chains
 
 
 class AnalysisFinding(BaseModel):
@@ -58,6 +94,39 @@ class AnalysisFinding(BaseModel):
         return [str(value)]
 
 
+class AnalysisAttackChain(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    title: str = ""
+    narrative: str = ""
+
+    @field_validator("title", "narrative", mode="before")
+    @classmethod
+    def _stringify(cls, value: Any) -> Any:
+        return "" if value is None else _to_str(value)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_legacy_shapes(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return {"title": _title_from_chain(value), "narrative": value}
+        if isinstance(value, dict):
+            data = dict(value)
+            if "narrative" not in data:
+                for key in ("chain", "description", "text", "steps"):
+                    if key in data:
+                        data["narrative"] = data[key]
+                        break
+            return data
+        return {"title": _title_from_chain(_to_str(value) or ""), "narrative": _to_str(value)}
+
+    @model_validator(mode="after")
+    def _fill_title(self) -> AnalysisAttackChain:
+        if not self.title.strip():
+            self.title = _title_from_chain(self.narrative)
+        return self
+
+
 class AnalysisReport(BaseModel):
     """The structured assessment the model is asked to produce."""
 
@@ -66,7 +135,7 @@ class AnalysisReport(BaseModel):
     summary: str = ""
     overall_risk: str | None = None
     findings: list[AnalysisFinding] = Field(default_factory=list[AnalysisFinding])
-    attack_chains: list[str] = Field(default_factory=list[str])
+    attack_chains: list[AnalysisAttackChain] = Field(default_factory=list[AnalysisAttackChain])
 
     @field_validator("findings", mode="before")
     @classmethod
@@ -79,15 +148,27 @@ class AnalysisReport(BaseModel):
         if value is None:
             return []
         if isinstance(value, str):
-            return [value] if value.strip() else []
+            if not value.strip():
+                return []
+            return _split_chain_string(value) or [value]
         if isinstance(value, list):
-            return [_to_str(item) for item in value if item is not None]
-        return [_to_str(value)]
+            chains: list[Any] = []
+            for item in value:
+                if item is None:
+                    continue
+                if isinstance(item, str):
+                    chains.extend(_split_chain_string(item) or [item])
+                else:
+                    chains.append(item)
+            return chains
+        return [value]
 
 
 class ModelOption(BaseModel):
     id: str
     label: str
+    lab: str
+    is_default: bool = False
 
 
 class CveCheck(BaseModel):
@@ -126,3 +207,8 @@ class AnalyzeResponse(BaseModel):
     cve_queries: list[str] = Field(default_factory=list[str])
     error: str | None = None
     raw: str | None = None
+
+
+class AnalysisState(BaseModel):
+    analysis_status: str
+    analysis: AnalyzeResponse | None = None

@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String
+from sqlalchemy import DateTime, ForeignKey, Integer, String, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -31,8 +31,13 @@ class Scan(UUIDPrimaryKeyMixin, Base):
     )
     # Job-queue status: queued | running | completed | failed (used with SKIP LOCKED later).
     status: Mapped[str] = mapped_column(String, default="queued", index=True, nullable=False)
+    queued_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    target_host_snapshot: Mapped[str] = mapped_column(String, nullable=False)
+    auth_proof_snapshot: Mapped[str] = mapped_column(String, nullable=False)
 
     # Live progress: how many applicable modules will run (set when the worker starts)
     # and how many have finished so far. Drives the UI progress bar.
