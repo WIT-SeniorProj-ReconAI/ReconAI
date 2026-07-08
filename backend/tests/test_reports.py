@@ -93,12 +93,16 @@ def test_render_report_html_contains_summary_and_escapes_content() -> None:
     assert "AI-powered vulnerability report for" in rendered.html
     assert "ReconAI vulnerability assessment" not in rendered.html
     assert "Stable web URL" not in rendered.html
+    assert "<strong>Status:</strong>" not in rendered.html
     assert "<strong>completed</strong>" not in rendered.html
     assert "Outdated admin console" in rendered.html
     assert "<strong>exposed admin</strong>" in rendered.html
     assert "<li>Internet-facing</li>" in rendered.html
     assert '<a href="https://nvd.nist.gov/">NVD</a>' in rendered.html
-    assert "CVE-2021-44228 ✓ NVD ⚡ KEV" in rendered.html
-    assert "CVE-2099-0001 ✗ not in NVD" in rendered.html
+    assert '<a class="cve" href="https://nvd.nist.gov/vuln/detail/CVE-2021-44228">' in rendered.html
+    assert '<span>CVE-2021-44228</span><span class="cve-link-icon">↗</span>' in rendered.html
+    assert '<span class="kev-badge">KEV</span>' in rendered.html
+    assert '<a class="cve" href="https://nvd.nist.gov/vuln/detail/CVE-2099-0001">' in rendered.html
+    assert "✗ not in NVD" not in rendered.html
     assert "&lt;script&gt;alert(&#x27;x&#x27;)&lt;/script&gt;" in rendered.html
     assert "<script>alert('x')</script>" not in rendered.html

@@ -111,7 +111,7 @@ export function AnalysisPanel({
             )}
             <pre
               ref={streamBoxRef}
-              className="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-gray-900 p-3 font-mono text-xs leading-relaxed text-green-300"
+              className="max-h-64 overflow-auto whitespace-pre-wrap rounded border border-gray-200 bg-gray-50 p-3 font-mono text-xs leading-relaxed text-gray-600"
             >
               {streamText}
               <span className="animate-pulse">|</span>
