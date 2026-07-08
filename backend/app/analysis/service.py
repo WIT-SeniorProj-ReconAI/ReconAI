@@ -26,7 +26,7 @@ from app.analysis.cve import verify_cve
 from app.analysis.openrouter import complete
 from app.analysis.persist import persist_analysis, set_analysis_status
 from app.analysis.prompt import build_system_prompt, build_user_prompt
-from app.analysis.schema import AnalysisReport, AnalyzeResponse, CveCheck
+from app.analysis.schema import SEVERITIES, AnalysisReport, AnalyzeResponse, CveCheck
 from app.core.db import SessionLocal
 from app.models.scan import Scan
 
@@ -34,6 +34,7 @@ logger = logging.getLogger("reconai.analysis")
 
 _CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.IGNORECASE)
 _MAX_CVE_CHECKS = 15
+_SEVERITY_RANK = {severity: index for index, severity in enumerate(SEVERITIES)}
 
 
 def _cost(usage: dict[str, Any] | None) -> float | None:
@@ -74,7 +75,13 @@ def _parse_report(content: str) -> tuple[AnalysisReport | None, str | None]:
     if data is None:
         return None, "model did not return valid or repairable JSON"
     try:
-        return AnalysisReport.model_validate(data), None
+        report = AnalysisReport.model_validate(data)
+        report.findings.sort(
+            key=lambda finding: _SEVERITY_RANK.get(
+                (finding.severity or "info").lower(), len(_SEVERITY_RANK)
+            )
+        )
+        return report, None
     except ValidationError as exc:
         return None, f"response did not match the expected schema: {exc}"
 

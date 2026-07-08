@@ -24,7 +24,7 @@ export function useAnalysisWorkflow({
 }: UseAnalysisWorkflowArgs) {
   const [models, setModels] = useState<ModelOption[]>([]);
   const [model, setModel] = useState("");
-  const [lookupCves, setLookupCves] = useState(true);
+  const lookupCves = true;
   const [analysis, setAnalysis] = useState<AnalyzeResponse | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [streamText, setStreamText] = useState("");
@@ -188,7 +188,6 @@ export function useAnalysisWorkflow({
   return {
     models,
     model,
-    lookupCves,
     analysis,
     analyzing,
     streamText,
@@ -200,7 +199,6 @@ export function useAnalysisWorkflow({
     analysisLockMessage,
     analysisButtonLabel,
     setModel,
-    setLookupCves,
     rerun,
   };
 }

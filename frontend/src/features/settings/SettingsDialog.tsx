@@ -5,6 +5,7 @@ import {
   type ModelOption,
   type User,
 } from "../../api/recon";
+import { Button } from "../../components/ui/Button";
 import { DialogShell } from "../../components/ui/DialogShell";
 import { groupModelsByLab } from "../../lib/models";
 
@@ -117,18 +118,17 @@ export function SettingsDialog({
                 </optgroup>
               ))}
             </select>
-            <button
-              type="button"
+            <Button
+              variant="neutral"
               onClick={onSaveDefaultModel}
               disabled={!settingsModel || settingsSaving || user.default_model_id === settingsModel}
-              className="rounded bg-gray-800 px-3 py-1.5 text-sm text-white hover:bg-gray-700 disabled:cursor-default disabled:opacity-50"
             >
               {settingsSaving
                 ? "Saving..."
                 : user.default_model_id === settingsModel
                   ? "Saved"
                   : "Save default"}
-            </button>
+            </Button>
           </div>
         </section>
 
@@ -171,12 +171,13 @@ export function SettingsDialog({
             />
           </label>
           <div className="flex justify-end">
-            <button
+            <Button
+              type="submit"
+              variant="neutral"
               disabled={passwordSaving}
-              className="rounded bg-gray-800 px-3 py-1.5 text-sm text-white hover:bg-gray-700 disabled:opacity-50"
             >
               {passwordSaving ? "Updating..." : "Update password"}
-            </button>
+            </Button>
           </div>
         </form>
       </div>

@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Button } from "./Button";
 
 type DialogShellProps = {
   title: string;
@@ -15,24 +17,23 @@ export function DialogShell({
   onClose,
   children,
 }: DialogShellProps) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
-      <div className={`w-full ${widthClass} rounded bg-white p-4 shadow-xl`}>
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-semibold">{title}</h2>
-            {subtitle && <p className="text-sm text-gray-500">{subtitle}</p>}
+  return createPortal(
+    <div className="fixed inset-0 z-[100] overflow-y-auto bg-gray-950/50">
+      <div className="flex min-h-dvh items-center justify-center p-4">
+        <div className={`w-full ${widthClass} rounded bg-white p-4 shadow-xl`}>
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold">{title}</h2>
+              {subtitle && <p className="text-sm text-gray-500">{subtitle}</p>}
+            </div>
+            <Button variant="ghost" onClick={onClose}>
+              Close
+            </Button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded px-2 py-1 text-sm text-gray-500 hover:bg-gray-100"
-          >
-            Close
-          </button>
+          {children}
         </div>
-        {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

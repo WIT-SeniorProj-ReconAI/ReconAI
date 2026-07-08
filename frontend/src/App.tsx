@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Settings } from "lucide-react";
 import { getMe, logout as logoutUser, type User } from "./api/recon";
+import { Button } from "./components/ui/Button";
 import { AuthScreen } from "./features/auth/AuthScreen";
 import { AnalysisPanel } from "./features/analysis/AnalysisPanel";
 import { useAnalysisWorkflow } from "./features/analysis/useAnalysisWorkflow";
@@ -81,20 +82,16 @@ function AuthenticatedDashboard({
           </div>
           <div className="flex items-center gap-2 text-sm">
             <span className="text-gray-500">{user.email}</span>
-            <button
-              type="button"
+            <Button
+              variant="neutral"
               onClick={() => setSettingsOpen(true)}
-              className="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 text-gray-700 hover:bg-gray-50"
+              icon={<Settings className="h-3.5 w-3.5" aria-hidden="true" />}
             >
-              <Settings className="h-3.5 w-3.5" aria-hidden="true" />
               Settings
-            </button>
-            <button
-              onClick={onLogout}
-              className="rounded border border-gray-300 px-2 py-1 text-gray-700 hover:bg-gray-50"
-            >
+            </Button>
+            <Button variant="neutral" onClick={onLogout}>
               Logout
-            </button>
+            </Button>
           </div>
         </div>
       </header>
@@ -151,7 +148,6 @@ function AuthenticatedDashboard({
               selectedScan={selectedScan}
               models={analysisWorkflow.models}
               model={analysisWorkflow.model}
-              lookupCves={analysisWorkflow.lookupCves}
               analysis={analysisWorkflow.analysis}
               analyzing={analysisWorkflow.analyzing}
               streamText={analysisWorkflow.streamText}
@@ -163,7 +159,6 @@ function AuthenticatedDashboard({
               analysisLockMessage={analysisWorkflow.analysisLockMessage}
               analysisButtonLabel={analysisWorkflow.analysisButtonLabel}
               onModelChange={analysisWorkflow.setModel}
-              onLookupCvesChange={analysisWorkflow.setLookupCves}
               onRerun={analysisWorkflow.rerun}
             />
           )}

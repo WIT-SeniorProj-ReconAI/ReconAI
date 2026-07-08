@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import type { Target } from "../../api/recon";
+import { Button } from "../../components/ui/Button";
 import { DialogShell } from "../../components/ui/DialogShell";
 
 type TargetsPanelProps = {
@@ -57,16 +58,12 @@ export function TargetsPanel({
               />
             </label>
             <div className="flex justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setAddTargetOpen(false)}
-                className="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
-              >
+              <Button onClick={() => setAddTargetOpen(false)}>
                 Cancel
-              </button>
-              <button className="rounded bg-gray-800 px-3 py-1.5 text-sm text-white hover:bg-gray-700">
+              </Button>
+              <Button type="submit" variant="neutral">
                 Add target
-              </button>
+              </Button>
             </div>
           </form>
         </DialogShell>
@@ -75,13 +72,9 @@ export function TargetsPanel({
       <section className="rounded border border-gray-200 bg-white">
         <div className="flex items-center justify-between gap-3 border-b border-gray-200 px-3 py-2">
           <h2 className="text-base font-semibold">Targets</h2>
-          <button
-            type="button"
-            onClick={() => setAddTargetOpen(true)}
-            className="rounded bg-gray-800 px-3 py-1.5 text-sm text-white hover:bg-gray-700"
-          >
+          <Button variant="neutral" onClick={() => setAddTargetOpen(true)}>
             Add target
-          </button>
+          </Button>
         </div>
 
         <ul className="divide-y">
@@ -93,12 +86,9 @@ export function TargetsPanel({
               <span className="min-w-0 truncate font-mono text-sm" title={t.host}>
                 {t.host}
               </span>
-              <button
-                onClick={() => queueScan(t.id)}
-                className="shrink-0 rounded bg-blue-600 px-3 py-1 text-sm text-white hover:bg-blue-500"
-              >
+              <Button variant="primary" onClick={() => queueScan(t.id)}>
                 Scan
-              </button>
+              </Button>
             </li>
           ))}
         </ul>

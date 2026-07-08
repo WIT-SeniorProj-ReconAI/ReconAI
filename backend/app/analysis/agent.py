@@ -15,7 +15,13 @@ from typing import Any, cast
 from openai.types.chat import ChatCompletionMessageParam, ChatCompletionToolParam
 
 from app.analysis.cve import search_cves
-from app.analysis.openrouter import USAGE_ACCOUNTING, build_client, usage_to_dict
+from app.analysis.openrouter import (
+    build_client,
+    complete_report_from_messages,
+    request_extra_body,
+    structured_report_response_format,
+    usage_to_dict,
+)
 
 CVE_TOOL: ChatCompletionToolParam = {
     "type": "function",
@@ -65,34 +71,31 @@ async def analyze_with_cve_lookup(
     use_tools = True
 
     for _ in range(MAX_ROUNDS):
+        if not use_tools:
+            break
         try:
-            if use_tools:
-                resp = await client.chat.completions.create(
-                    model=model,
-                    messages=messages,
-                    tools=[CVE_TOOL],
-                    temperature=0.2,
-                    extra_body=USAGE_ACCOUNTING,
-                )
-            else:
-                resp = await client.chat.completions.create(
-                    model=model, messages=messages, temperature=0.2, extra_body=USAGE_ACCOUNTING
-                )
+            resp = await client.chat.completions.create(
+                model=model,
+                messages=messages,
+                tools=[CVE_TOOL],
+                temperature=0.2,
+                extra_body=request_extra_body(),
+            )
         except Exception:  # noqa: BLE001 — model may reject tools; retry without them
-            if use_tools:
-                use_tools = False
-                continue
-            raise
+            use_tools = False
+            break
 
         message = resp.choices[0].message
         usage = _add_usage(usage, usage_to_dict(resp.usage))
 
-        tool_calls = message.tool_calls if use_tools else None
+        tool_calls = message.tool_calls
         if not tool_calls:
-            return message.content or "", usage, queries
+            break
 
         # Only function tool-calls are ours (the SDK union also has "custom").
         function_calls = [tc for tc in tool_calls if tc.type == "function"]
+        if not function_calls:
+            break
 
         # Echo the assistant's tool-call turn back, then answer each call.
         messages.append(
@@ -131,12 +134,9 @@ async def analyze_with_cve_lookup(
                 )
             )
 
-    # Out of rounds — one final answer without tools.
-    resp = await client.chat.completions.create(
-        model=model, messages=messages, temperature=0.2, extra_body=USAGE_ACCOUNTING
-    )
-    usage = _add_usage(usage, usage_to_dict(resp.usage))
-    return resp.choices[0].message.content or "", usage, queries
+    content, final_usage = await complete_report_from_messages(model, messages)
+    usage = _add_usage(usage, final_usage)
+    return content, usage, queries
 
 
 async def stream_analysis(
@@ -165,13 +165,15 @@ async def stream_analysis(
     use_tools = use_cve_tool
 
     for _ in range(MAX_ROUNDS):
+        if not use_tools:
+            break
         kwargs: dict[str, Any] = {
             "model": model,
             "messages": messages,
             "temperature": 0.2,
             "stream": True,
             "stream_options": {"include_usage": True},
-            "extra_body": USAGE_ACCOUNTING,
+            "extra_body": request_extra_body(),
         }
         if use_tools:
             kwargs["tools"] = [CVE_TOOL]
@@ -194,7 +196,7 @@ async def stream_analysis(
             delta = chunk.choices[0].delta
             if delta is None:
                 continue
-            if delta.content:
+            if delta.content and not use_tools:
                 content_parts.append(delta.content)
                 yield {"type": "token", "text": delta.content}
             for tcd in delta.tool_calls or []:
@@ -243,19 +245,39 @@ async def stream_analysis(
                 )
             continue
 
-        yield {"type": "final", "content": content, "usage": usage, "queries": queries}
-        return
+        break
 
-    # Out of rounds — one final streamed answer without tools.
     final_parts: list[str] = []
-    stream = await client.chat.completions.create(
-        model=model,
-        messages=messages,
-        temperature=0.2,
-        stream=True,
-        stream_options={"include_usage": True},
-        extra_body=USAGE_ACCOUNTING,
-    )
+    try:
+        stream = await client.chat.completions.create(
+            model=model,
+            messages=messages,
+            response_format=structured_report_response_format(),
+            temperature=0.2,
+            stream=True,
+            stream_options={"include_usage": True},
+            extra_body=request_extra_body(require_parameters=True),
+        )
+    except Exception:
+        try:
+            stream = await client.chat.completions.create(
+                model=model,
+                messages=messages,
+                response_format={"type": "json_object"},
+                temperature=0.2,
+                stream=True,
+                stream_options={"include_usage": True},
+                extra_body=request_extra_body(),
+            )
+        except Exception:
+            stream = await client.chat.completions.create(
+                model=model,
+                messages=messages,
+                temperature=0.2,
+                stream=True,
+                stream_options={"include_usage": True},
+                extra_body=request_extra_body(),
+            )
     async for chunk in stream:
         if chunk.usage is not None:
             usage = _add_usage(usage, usage_to_dict(chunk.usage))

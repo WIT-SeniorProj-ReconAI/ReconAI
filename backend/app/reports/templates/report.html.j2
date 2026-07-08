@@ -6,16 +6,25 @@
     <style>
       :root {
         color-scheme: light;
-        --border: #d7dce5;
+        --border: #e5e7eb;
         --muted: #64748b;
         --text: #0f172a;
-        --panel: #f8fafc;
-        --critical: #991b1b;
-        --high: #dc2626;
-        --medium: #d97706;
-        --low: #2563eb;
-        --info: #475569;
-        --success: #15803d;
+        --panel: #ffffff;
+        --subtle: #f8fafc;
+        --critical-bg: #dc2626;
+        --critical-text: #ffffff;
+        --high-bg: #fecaca;
+        --high-text: #991b1b;
+        --medium-bg: #fde68a;
+        --medium-text: #78350f;
+        --low-bg: #bfdbfe;
+        --low-text: #1e40af;
+        --info-bg: #e5e7eb;
+        --info-text: #374151;
+        --success-bg: #bbf7d0;
+        --success-text: #166534;
+        --primary: #2563eb;
+        --neutral: #111827;
       }
       * { box-sizing: border-box; }
       body {
@@ -23,55 +32,84 @@
         color: var(--text);
         font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         line-height: 1.5;
-        background: #fff;
+        background: var(--subtle);
       }
       main { max-width: 960px; margin: 0 auto; padding: 1.5rem 2rem 2rem; }
-      header { border-bottom: 2px solid var(--border); margin-bottom: 1rem; padding-bottom: .9rem; }
+      header {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: .25rem;
+        margin-bottom: 1rem;
+        padding: .9rem 1rem;
+      }
       h1, h2, h3 { line-height: 1.2; margin: 0 0 .45rem; }
       h1 { font-size: 2rem; }
-      h2 { border-bottom: 1px solid var(--border); font-size: 1.25rem; margin-top: 1.2rem; padding-bottom: .3rem; }
+      h2 { font-size: 1.05rem; margin-top: 1.2rem; }
       h3 { font-size: 1rem; }
       p { margin: .35rem 0; }
       ul, ol { margin: .35rem 0 .35rem 1.25rem; padding: 0; }
       li { margin: .15rem 0; }
-      pre { background: #e2e8f0; border-radius: .35rem; overflow-wrap: anywhere; padding: .55rem; white-space: pre-wrap; }
+      pre { background: #f8fafc; border: 1px solid var(--border); border-radius: .25rem; color: #475569; overflow-wrap: anywhere; padding: .55rem; white-space: pre-wrap; }
       a { color: #4f46e5; }
-      code { background: #e2e8f0; border-radius: .25rem; padding: .1rem .25rem; }
+      code { background: #f1f5f9; border: 1px solid #e5e7eb; border-radius: .25rem; padding: .08rem .25rem; }
       .muted { color: var(--muted); }
       .meta { display: grid; gap: .35rem 1.5rem; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
-      .panel { background: var(--panel); border: 1px solid var(--border); border-radius: .75rem; padding: .8rem 1rem; }
+      .panel { background: var(--panel); border: 1px solid var(--border); border-radius: .25rem; padding: .8rem 1rem; }
       .panel h2:first-child { margin-top: 0; }
       .summary-panel { margin-top: .9rem; }
       .summary-head { align-items: center; display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .35rem; }
       .summary-head h2 { border: 0; margin: 0; padding: 0; }
       .toolbar { display: flex; gap: .75rem; margin-top: 1rem; }
-      .button { background: #111827; border-radius: .45rem; color: white; display: inline-block; padding: .45rem .8rem; text-decoration: none; }
+      .button { background: var(--primary); border: 1px solid var(--primary); border-radius: .25rem; color: white; display: inline-block; font-size: .88rem; font-weight: 600; padding: .42rem .75rem; text-decoration: none; }
       .counts { align-items: center; display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0 .2rem; }
-      .badge { border-radius: 999px; color: white; display: inline-block; font-size: .78rem; font-weight: 700; line-height: 1; padding: .3rem .55rem; text-transform: uppercase; }
+      .badge { border-radius: .25rem; display: inline-block; font-size: .74rem; font-weight: 600; line-height: 1; padding: .25rem .5rem; text-transform: uppercase; }
       .count-badge { align-items: center; display: inline-flex; gap: .35rem; }
       .count-badge strong { font-size: .85rem; }
-      .critical { background: var(--critical); }
-      .high { background: var(--high); }
-      .medium { background: var(--medium); }
-      .low { background: var(--low); }
-      .info { background: var(--info); }
-      .success { background: var(--success); }
-      .finding { break-inside: avoid; border-left: .35rem solid var(--border); margin: 1rem 0; padding: .9rem 1rem; }
-      .finding.critical { border-left-color: var(--critical); background: #fef2f2; }
-      .finding.high { border-left-color: var(--high); background: #fef2f2; }
-      .finding.medium { border-left-color: var(--medium); background: #fffbeb; }
-      .finding.low { border-left-color: var(--low); background: #eff6ff; }
-      .finding.info { border-left-color: var(--info); background: #f8fafc; }
+      .badge.critical { background: var(--critical-bg); color: var(--critical-text); }
+      .badge.high { background: var(--high-bg); color: var(--high-text); }
+      .badge.medium { background: var(--medium-bg); color: var(--medium-text); }
+      .badge.low { background: var(--low-bg); color: var(--low-text); }
+      .badge.info { background: var(--info-bg); color: var(--info-text); }
+      .badge.success { background: var(--success-bg); color: var(--success-text); }
+      .finding {
+        background: #f9fafb;
+        border: 1px solid var(--border);
+        border-left: .25rem solid var(--border);
+        border-radius: .25rem;
+        break-inside: avoid;
+        margin: .75rem 0;
+        padding: .75rem .9rem;
+      }
+      .finding.critical { border-left-color: var(--critical-bg); }
+      .finding.high { border-left-color: #f87171; }
+      .finding.medium { border-left-color: #f59e0b; }
+      .finding.low { border-left-color: #60a5fa; }
+      .finding.info { border-left-color: #9ca3af; }
       .finding-title { align-items: center; display: flex; flex-wrap: wrap; gap: .5rem; }
-      .cves { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .65rem; }
-      .cve { border: 1px solid var(--border); border-radius: .4rem; color: var(--text); display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .78rem; padding: .2rem .4rem; text-decoration: none; }
-      .verified { background: #dcfce7; border-color: #86efac; }
-      .rejected { background: #fee2e2; border-color: #fca5a5; }
-      .unknown { background: #f1f5f9; }
-      .chain { border-left: .2rem solid var(--border); margin: .8rem 0; padding-left: .8rem; }
+      .cves { align-items: center; display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .65rem; }
+      .cve-group { align-items: center; display: inline-flex; gap: .25rem; }
+      .cve {
+        align-items: center;
+        background: #d1fae5;
+        border-radius: 999px;
+        color: #065f46;
+        display: inline-flex;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: .78rem;
+        font-weight: 600;
+        gap: .25rem;
+        line-height: 1;
+        min-height: 1.25rem;
+        padding: .25rem .5rem;
+        text-decoration: none;
+      }
+      .cve-link-icon { color: #047857; font-family: Inter, ui-sans-serif, system-ui, sans-serif; font-size: .72rem; line-height: 1; }
+      .kev-badge { background: #fee2e2; border-radius: 999px; color: #b91c1c; display: inline-block; font-size: .62rem; font-weight: 700; line-height: 1; padding: .18rem .38rem; }
+      .chain { background: #f9fafb; border: 1px solid var(--border); border-radius: .25rem; margin: .75rem 0; padding: .75rem .9rem; }
       .small { font-size: .85rem; }
       @page { margin: .7in; }
       @media print {
+        body { background: #fff; }
         main { max-width: none; padding: 0; }
         .toolbar { display: none; }
       }
@@ -85,7 +123,6 @@
         <div class="meta small">
           <div><strong>Target:</strong> <code>{{ target.host }}</code></div>
           <div><strong>Scan:</strong> <code>{{ scan_short_id }}</code></div>
-          <div><strong>Status:</strong> <span class="badge {{ status_class }}">{{ status }}</span></div>
           <div><strong>Generated:</strong> {{ generated_at.strftime("%Y-%m-%d %H:%M UTC") }}</div>
           <div><strong>Model:</strong> {{ model }}</div>
         </div>
@@ -138,12 +175,12 @@
                 <div class="cves">
                   {% for cve in finding.cves %}
                     {% set check = cve_by_id.get(cve|upper) %}
-                    {% set cls = "unknown" %}
-                    {% if check and check.verified is sameas true %}{% set cls = "verified" %}{% endif %}
-                    {% if check and check.verified is sameas false %}{% set cls = "rejected" %}{% endif %}
-                    <a class="cve {{ cls }}" href="{{ check.url if check and check.url else 'https://nvd.nist.gov/vuln/detail/' ~ cve }}">
-                      {{ cve }}{% if check and check.verified is sameas true %} ✓ NVD{% elif check and check.verified is sameas false %} ✗ not in NVD{% endif %}{% if check and check.in_kev %} ⚡ KEV{% endif %}
-                    </a>
+                    <span class="cve-group">
+                      <a class="cve" href="{{ check.url if check and check.url else 'https://nvd.nist.gov/vuln/detail/' ~ cve }}">
+                        <span>{{ cve }}</span><span class="cve-link-icon">↗</span>
+                      </a>
+                      {% if check and check.in_kev %}<span class="kev-badge">KEV</span>{% endif %}
+                    </span>
                   {% endfor %}
                 </div>
               {% endif %}
