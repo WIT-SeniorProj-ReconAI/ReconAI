@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { X } from "lucide-react";
 import type { ReactNode } from "react";
+import { Button } from "../../components/ui/Button";
 
 export type DetailTab = "analysis" | "results";
 
@@ -41,37 +42,28 @@ export function ScanDetailShell({
                 </h2>
               </div>
               <div className="flex flex-wrap items-center gap-1 text-sm">
-                <button
-                  type="button"
+                <Button
                   onClick={() => onTabChange("analysis")}
-                  className={`rounded px-3 py-1.5 ${
-                    detailTab === "analysis"
-                      ? "bg-gray-900 text-white"
-                      : "text-gray-600 hover:bg-gray-100"
-                  }`}
+                  variant={detailTab === "analysis" ? "selected" : "ghost"}
                 >
                   AI Analysis
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
                   onClick={() => onTabChange("results")}
-                  className={`rounded px-3 py-1.5 ${
-                    detailTab === "results"
-                      ? "bg-gray-900 text-white"
-                      : "text-gray-600 hover:bg-gray-100"
-                  }`}
+                  variant={detailTab === "results" ? "selected" : "ghost"}
                 >
                   Module Results
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
                   onClick={onClose}
                   aria-label="Close scan"
                   title="Close scan"
-                  className="ml-1 inline-flex h-8 w-8 items-center justify-center rounded text-lg leading-none text-gray-500 hover:bg-gray-100 hover:text-gray-800"
+                  variant="ghost"
+                  size="icon"
+                  className="ml-1"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
-                </button>
+                </Button>
               </div>
             </div>
 

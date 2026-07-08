@@ -97,6 +97,30 @@ def test_parse_report_rejects_non_json() -> None:
     assert report is None and error
 
 
+def test_parse_report_orders_findings_by_severity() -> None:
+    report, error = _parse_report(
+        """
+        {
+          "summary": "s",
+          "findings": [
+            {"title": "low issue", "severity": "low"},
+            {"title": "critical issue", "severity": "critical"},
+            {"title": "medium issue", "severity": "medium"}
+          ],
+          "attack_chains": []
+        }
+        """
+    )
+
+    assert error is None
+    assert report is not None
+    assert [finding.title for finding in report.findings] == [
+        "critical issue",
+        "medium issue",
+        "low issue",
+    ]
+
+
 def test_cve_field_coerces_string_to_list() -> None:
     finding = AnalysisFinding.model_validate({"title": "t", "cves": "CVE-2021-44224"})
     assert finding.cves == ["CVE-2021-44224"]

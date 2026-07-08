@@ -188,10 +188,13 @@ OPENROUTER_API_KEY=sk-or-...
 
 Without a key the rest of the app works and `/analyze` returns 503 (and the worker just
 skips the auto-analysis). The model menu lives in `backend/app/analysis/catalog.py` (default
-**Deepseek V4 Flash**); the prompt (a senior-pentester role with a strict "never fabricate
-CVEs" rule and a fixed JSON shape) is in `backend/app/analysis/prompt.py`. The response is
-intentionally lenient-parsed so a single model's shape quirk doesn't sink the report. Each
-analysis records token usage and (when OpenRouter reports it) the USD cost of the run.
+**GPT-4.1 Mini**); the prompt (a senior-pentester role with a strict "never fabricate CVEs"
+rule and a fixed JSON shape) is in `backend/app/analysis/prompt.py`. The backend first asks
+OpenRouter for a strict structured output using the report JSON Schema and routes only to
+providers that support required parameters; if a selected model/provider rejects that mode,
+it falls back to the older JSON-object/repair path so arbitrary OpenRouter model IDs still
+work. Each analysis records token usage and (when OpenRouter reports it) the USD cost of the
+run.
 
 Queued scans are only processed while the **worker** is running (it's part of
 `docker compose up`; for native dev see [docs/scanning.md](docs/scanning.md)).

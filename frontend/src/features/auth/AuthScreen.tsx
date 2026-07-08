@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { login as loginUser, register as registerUser, type User } from "../../api/recon";
+import { Button } from "../../components/ui/Button";
 
 type AuthScreenProps = {
   initialError?: string | null;
@@ -95,12 +96,15 @@ export function AuthScreen({ initialError = null, onAuthenticated }: AuthScreenP
             required
           />
         </label>
-        <button
+        <Button
+          type="submit"
+          variant="neutral"
           disabled={authLoading}
-          className="w-full rounded bg-gray-800 px-3 py-2 text-sm text-white hover:bg-gray-700 disabled:opacity-50"
+          size="md"
+          className="w-full"
         >
           {authLoading ? "Working..." : authMode === "login" ? "Login" : "Create account"}
-        </button>
+        </Button>
       </form>
     </div>
   );

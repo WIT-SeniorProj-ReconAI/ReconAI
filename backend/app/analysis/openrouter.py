@@ -6,11 +6,13 @@ models is just changing the ``model`` string — ideal for comparing models.
 
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Any
 
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
 
+from app.analysis.schema import SEVERITIES
 from app.core.config import settings
 
 
@@ -23,6 +25,86 @@ class OpenRouterError(RuntimeError):
 USAGE_ACCOUNTING = {"usage": {"include": True}}
 
 
+ANALYSIS_REPORT_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "summary": {
+            "type": "string",
+            "description": "A 2-4 sentence executive summary rendered as Markdown.",
+        },
+        "overall_risk": {
+            "type": ["string", "null"],
+            "enum": [*SEVERITIES, None],
+            "description": "The overall risk level for the target.",
+        },
+        "findings": {
+            "type": "array",
+            "description": "Prioritized security findings, most severe first.",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "title": {"type": "string", "description": "Short finding title."},
+                    "severity": {
+                        "type": "string",
+                        "enum": list(SEVERITIES),
+                        "description": "Finding severity.",
+                    },
+                    "affected": {
+                        "type": ["string", "null"],
+                        "description": "Affected host, port, or service.",
+                    },
+                    "explanation": {
+                        "type": "string",
+                        "description": "Plain-English explanation of the risk.",
+                    },
+                    "remediation": {
+                        "type": "string",
+                        "description": "Concrete remediation guidance.",
+                    },
+                    "evidence": {
+                        "type": ["string", "null"],
+                        "description": "The scanner evidence supporting the finding.",
+                    },
+                    "cves": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Applicable CVE identifiers, or an empty array.",
+                    },
+                },
+                "required": [
+                    "title",
+                    "severity",
+                    "affected",
+                    "explanation",
+                    "remediation",
+                    "evidence",
+                    "cves",
+                ],
+            },
+        },
+        "attack_chains": {
+            "type": "array",
+            "description": "Realistic attack paths that combine multiple findings.",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "title": {"type": "string", "description": "Short attack-chain title."},
+                    "narrative": {
+                        "type": "string",
+                        "description": "Markdown narrative explaining the attack path.",
+                    },
+                },
+                "required": ["title", "narrative"],
+            },
+        },
+    },
+    "required": ["summary", "overall_risk", "findings", "attack_chains"],
+}
+
+
 def build_client() -> AsyncOpenAI:
     if not settings.openrouter_api_key:
         raise OpenRouterError("OPENROUTER_API_KEY is not configured")
@@ -31,6 +113,26 @@ def build_client() -> AsyncOpenAI:
         api_key=settings.openrouter_api_key,
         default_headers={"X-Title": "ReconAI"},
     )
+
+
+def structured_report_response_format() -> dict[str, Any]:
+    """OpenRouter structured-output request for the analysis report schema."""
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "reconai_analysis_report",
+            "strict": True,
+            "schema": deepcopy(ANALYSIS_REPORT_JSON_SCHEMA),
+        },
+    }
+
+
+def request_extra_body(*, require_parameters: bool = False) -> dict[str, Any]:
+    """OpenRouter-specific request body extras shared by all analysis calls."""
+    body = deepcopy(USAGE_ACCOUNTING)
+    if require_parameters:
+        body["provider"] = {"require_parameters": True}
+    return body
 
 
 def usage_to_dict(usage: Any) -> dict[str, Any] | None:
@@ -55,8 +157,10 @@ def usage_to_dict(usage: Any) -> dict[str, Any] | None:
 async def complete(model: str, system: str, user: str) -> tuple[str, dict[str, Any] | None]:
     """Run one chat completion, returning ``(content, usage)``.
 
-    Asks for a JSON object response; some models reject ``response_format``, so
-    we retry without it (the prompt still demands JSON either way).
+    Asks OpenRouter for a strict structured output first. Some model/provider
+    combinations do not support that parameter, so we fall back to JSON object
+    mode and finally to a plain completion. The prompt still demands JSON either
+    way, and the service layer keeps its repair parser for compatibility.
     """
     client = build_client()
     messages: list[ChatCompletionMessageParam] = [
@@ -67,14 +171,65 @@ async def complete(model: str, system: str, user: str) -> tuple[str, dict[str, A
         resp = await client.chat.completions.create(
             model=model,
             messages=messages,
-            response_format={"type": "json_object"},
+            response_format=structured_report_response_format(),
             temperature=0.2,
-            extra_body=USAGE_ACCOUNTING,
+            extra_body=request_extra_body(require_parameters=True),
         )
     except Exception:
+        try:
+            resp = await client.chat.completions.create(
+                model=model,
+                messages=messages,
+                response_format={"type": "json_object"},
+                temperature=0.2,
+                extra_body=request_extra_body(),
+            )
+        except Exception:
+            resp = await client.chat.completions.create(
+                model=model,
+                messages=messages,
+                temperature=0.2,
+                extra_body=request_extra_body(),
+            )
+
+    content = resp.choices[0].message.content or "" if resp.choices else ""
+    usage = usage_to_dict(resp.usage)
+    return content, usage
+
+
+async def complete_report_from_messages(
+    model: str, messages: list[ChatCompletionMessageParam]
+) -> tuple[str, dict[str, Any] | None]:
+    """Generate the final report from an existing conversation.
+
+    Used after CVE tool lookups, where the final answer should be schema-bound
+    but the previous turns must stay available as context.
+    """
+    client = build_client()
+    try:
         resp = await client.chat.completions.create(
-            model=model, messages=messages, temperature=0.2, extra_body=USAGE_ACCOUNTING
+            model=model,
+            messages=messages,
+            response_format=structured_report_response_format(),
+            temperature=0.2,
+            extra_body=request_extra_body(require_parameters=True),
         )
+    except Exception:
+        try:
+            resp = await client.chat.completions.create(
+                model=model,
+                messages=messages,
+                response_format={"type": "json_object"},
+                temperature=0.2,
+                extra_body=request_extra_body(),
+            )
+        except Exception:
+            resp = await client.chat.completions.create(
+                model=model,
+                messages=messages,
+                temperature=0.2,
+                extra_body=request_extra_body(),
+            )
 
     content = resp.choices[0].message.content or "" if resp.choices else ""
     usage = usage_to_dict(resp.usage)
