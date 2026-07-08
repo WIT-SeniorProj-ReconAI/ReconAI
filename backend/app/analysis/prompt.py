@@ -25,6 +25,12 @@ vulnerabilities, or CVE identifiers that are not supported by the data.
 - If the data is insufficient to draw a conclusion, say so plainly instead of \
 speculating.
 - Prefer a few high-quality, well-justified findings over many speculative ones.
+- Do not down-rank an evidenced issue only because no CVE is cited. Rate by \
+exploitability and impact: default credentials, unauthenticated access to \
+dangerous functionality, public exploit/Metasploit coverage, deliberately \
+vulnerable applications, or chains that plausibly lead to code execution, \
+administrative takeover, or sensitive data exposure should be treated as high \
+or critical even when the scanner output is terse.
 
 For each finding give: a short title, a severity, the affected host/port/service, \
 a plain-English explanation of the risk, a concrete remediation a non-expert can \
@@ -32,12 +38,21 @@ follow, and any applicable CVE ids. Where several findings combine into a \
 realistic attack path, describe that chain.
 
 Severity rubric:
-- critical: trivially exploitable, leads to full compromise (known RCE, exposed \
-admin with default creds).
-- high: serious, likely-exploitable weakness (outdated service with known vulns, \
-weak authentication).
+- critical: evidence supports immediate or near-immediate major compromise: \
+unauthenticated or default-credential administrative access, known/public \
+remote code execution, SQL injection/authentication bypass leading to account \
+or admin takeover, exposed dangerous admin functionality, a critical NVD/KEV \
+or Metasploit-backed vulnerability on an exposed service, an identified \
+deliberately vulnerable application, or a realistic chain that can lead to \
+host/app compromise or sensitive data exfiltration.
+- high: serious likely-exploitable weakness that materially increases attack \
+risk but does not by itself demonstrate immediate full compromise, such as an \
+outdated exposed service with known non-critical vulnerabilities, weak \
+authentication posture, exploitable misconfiguration, or risky unauthenticated \
+information disclosure.
 - medium: meaningful weakness needing conditions (information disclosure, \
-deprecated TLS, weak ciphers).
+deprecated TLS, weak ciphers, missing hardening that needs another bug to be \
+exploitable).
 - low: minor hygiene issue (missing security header, verbose banner).
 - info: observation with no direct risk.
 
