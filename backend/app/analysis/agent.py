@@ -16,6 +16,7 @@ from openai.types.chat import ChatCompletionMessageParam, ChatCompletionToolPara
 
 from app.analysis.cve import search_cves
 from app.analysis.openrouter import (
+    OpenRouterError,
     build_client,
     complete_report_from_messages,
     request_extra_body,
@@ -247,42 +248,45 @@ async def stream_analysis(
 
         break
 
-    final_parts: list[str] = []
-    try:
-        stream = await client.chat.completions.create(
-            model=model,
-            messages=messages,
-            response_format=structured_report_response_format(),
-            temperature=0.2,
-            stream=True,
-            stream_options={"include_usage": True},
-            extra_body=request_extra_body(require_parameters=True),
-        )
-    except Exception:
+    attempts = [
+        {
+            "response_format": structured_report_response_format(),
+            "extra_body": request_extra_body(require_parameters=True),
+        },
+        {"response_format": {"type": "json_object"}, "extra_body": request_extra_body()},
+        {"extra_body": request_extra_body()},
+    ]
+    last_error: Exception | None = None
+    saw_empty = False
+    for attempt in attempts:
+        final_parts: list[str] = []
         try:
             stream = await client.chat.completions.create(
                 model=model,
                 messages=messages,
-                response_format={"type": "json_object"},
                 temperature=0.2,
                 stream=True,
                 stream_options={"include_usage": True},
-                extra_body=request_extra_body(),
+                **attempt,
             )
-        except Exception:
-            stream = await client.chat.completions.create(
-                model=model,
-                messages=messages,
-                temperature=0.2,
-                stream=True,
-                stream_options={"include_usage": True},
-                extra_body=request_extra_body(),
-            )
-    async for chunk in stream:
-        if chunk.usage is not None:
-            usage = _add_usage(usage, usage_to_dict(chunk.usage))
-        if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
-            text = chunk.choices[0].delta.content
-            final_parts.append(text)
-            yield {"type": "token", "text": text}
-    yield {"type": "final", "content": "".join(final_parts), "usage": usage, "queries": queries}
+        except Exception as exc:  # noqa: BLE001 - try the next response mode.
+            last_error = exc
+            continue
+        async for chunk in stream:
+            if chunk.usage is not None:
+                usage = _add_usage(usage, usage_to_dict(chunk.usage))
+            if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
+                text = chunk.choices[0].delta.content
+                final_parts.append(text)
+                yield {"type": "token", "text": text}
+        content = "".join(final_parts)
+        if content.strip():
+            yield {"type": "final", "content": content, "usage": usage, "queries": queries}
+            return
+        saw_empty = True
+
+    if saw_empty:
+        raise OpenRouterError("model returned an empty response")
+    if last_error is not None:
+        raise last_error
+    raise OpenRouterError("model returned no choices")

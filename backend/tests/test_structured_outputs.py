@@ -115,6 +115,36 @@ async def test_complete_falls_back_from_structured_to_json_object(
 
 
 @pytest.mark.asyncio
+async def test_complete_falls_back_from_empty_structured_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeClient(
+        [
+            _response(""),
+            _response('{"summary":"ok","overall_risk":"info","findings":[],"attack_chains":[]}'),
+        ]
+    )
+    monkeypatch.setattr(openrouter, "build_client", lambda: fake)
+
+    content, _usage = await openrouter.complete("test/model", "system", "user")
+
+    assert json.loads(content)["summary"] == "ok"
+    assert len(fake.completions.calls) == 2
+    assert fake.completions.calls[1]["response_format"] == {"type": "json_object"}
+
+
+@pytest.mark.asyncio
+async def test_complete_raises_when_all_response_modes_are_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeClient([_response(""), _response(""), _response("")])
+    monkeypatch.setattr(openrouter, "build_client", lambda: fake)
+
+    with pytest.raises(openrouter.OpenRouterError, match="empty response"):
+        await openrouter.complete("test/model", "system", "user")
+
+
+@pytest.mark.asyncio
 async def test_complete_report_from_messages_uses_structured_output(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -214,3 +244,40 @@ async def test_stream_without_cve_tool_goes_directly_to_structured_final(
     assert call["response_format"]["type"] == "json_schema"
     assert call["extra_body"]["provider"] == {"require_parameters": True}
     assert events[-1]["usage"] == {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5}
+
+
+@pytest.mark.asyncio
+async def test_stream_retries_empty_structured_final(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeClient(
+        [
+            FakeStream(
+                [
+                    _stream_chunk(
+                        usage=FakeUsage(prompt_tokens=1, completion_tokens=0, total_tokens=1)
+                    )
+                ]
+            ),
+            FakeStream(
+                [
+                    _stream_chunk(
+                        '{"summary":"ok","overall_risk":"info","findings":[],"attack_chains":[]}'
+                    )
+                ]
+            ),
+        ]
+    )
+    monkeypatch.setattr(agent, "build_client", lambda: fake)
+
+    events = [
+        event
+        async for event in agent.stream_analysis(
+            "test/model", "system", "user", use_cve_tool=False
+        )
+    ]
+
+    assert events[-1]["type"] == "final"
+    assert json.loads(events[-1]["content"])["summary"] == "ok"
+    assert len(fake.completions.calls) == 2
+    assert fake.completions.calls[1]["response_format"] == {"type": "json_object"}

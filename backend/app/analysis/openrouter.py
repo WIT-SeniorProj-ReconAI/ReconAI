@@ -154,47 +154,81 @@ def usage_to_dict(usage: Any) -> dict[str, Any] | None:
     return data
 
 
+def _message_content_text(message: Any) -> str:
+    """Return assistant text across SDK/provider content shapes."""
+    content = getattr(message, "content", None)
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, dict):
+                text = item.get("text")
+            else:
+                text = getattr(item, "text", None)
+            if isinstance(text, str):
+                parts.append(text)
+        return "".join(parts)
+    return ""
+
+
+def _completion_content(resp: Any) -> str:
+    if not getattr(resp, "choices", None):
+        return ""
+    return _message_content_text(resp.choices[0].message)
+
+
+async def _complete_with_fallbacks(
+    client: AsyncOpenAI, model: str, messages: list[ChatCompletionMessageParam]
+) -> tuple[str, dict[str, Any] | None]:
+    attempts = [
+        {
+            "response_format": structured_report_response_format(),
+            "extra_body": request_extra_body(require_parameters=True),
+        },
+        {"response_format": {"type": "json_object"}, "extra_body": request_extra_body()},
+        {"extra_body": request_extra_body()},
+    ]
+    last_error: Exception | None = None
+    saw_empty = False
+    for attempt in attempts:
+        try:
+            resp = await client.chat.completions.create(
+                model=model,
+                messages=messages,
+                temperature=0.2,
+                **attempt,
+            )
+        except Exception as exc:  # noqa: BLE001 - try the next response mode.
+            last_error = exc
+            continue
+        content = _completion_content(resp)
+        if content.strip():
+            return content, usage_to_dict(resp.usage)
+        saw_empty = True
+
+    if saw_empty:
+        raise OpenRouterError("model returned an empty response")
+    if last_error is not None:
+        raise last_error
+    raise OpenRouterError("model returned no choices")
+
+
 async def complete(model: str, system: str, user: str) -> tuple[str, dict[str, Any] | None]:
     """Run one chat completion, returning ``(content, usage)``.
 
     Asks OpenRouter for a strict structured output first. Some model/provider
     combinations do not support that parameter, so we fall back to JSON object
-    mode and finally to a plain completion. The prompt still demands JSON either
-    way, and the service layer keeps its repair parser for compatibility.
+    mode and finally to a plain completion. Empty successful responses are also
+    retried with the next mode because some providers accept a parameter but
+    return no assistant text for it.
     """
     client = build_client()
     messages: list[ChatCompletionMessageParam] = [
         {"role": "system", "content": system},
         {"role": "user", "content": user},
     ]
-    try:
-        resp = await client.chat.completions.create(
-            model=model,
-            messages=messages,
-            response_format=structured_report_response_format(),
-            temperature=0.2,
-            extra_body=request_extra_body(require_parameters=True),
-        )
-    except Exception:
-        try:
-            resp = await client.chat.completions.create(
-                model=model,
-                messages=messages,
-                response_format={"type": "json_object"},
-                temperature=0.2,
-                extra_body=request_extra_body(),
-            )
-        except Exception:
-            resp = await client.chat.completions.create(
-                model=model,
-                messages=messages,
-                temperature=0.2,
-                extra_body=request_extra_body(),
-            )
-
-    content = resp.choices[0].message.content or "" if resp.choices else ""
-    usage = usage_to_dict(resp.usage)
-    return content, usage
+    return await _complete_with_fallbacks(client, model, messages)
 
 
 async def complete_report_from_messages(
@@ -206,31 +240,4 @@ async def complete_report_from_messages(
     but the previous turns must stay available as context.
     """
     client = build_client()
-    try:
-        resp = await client.chat.completions.create(
-            model=model,
-            messages=messages,
-            response_format=structured_report_response_format(),
-            temperature=0.2,
-            extra_body=request_extra_body(require_parameters=True),
-        )
-    except Exception:
-        try:
-            resp = await client.chat.completions.create(
-                model=model,
-                messages=messages,
-                response_format={"type": "json_object"},
-                temperature=0.2,
-                extra_body=request_extra_body(),
-            )
-        except Exception:
-            resp = await client.chat.completions.create(
-                model=model,
-                messages=messages,
-                temperature=0.2,
-                extra_body=request_extra_body(),
-            )
-
-    content = resp.choices[0].message.content or "" if resp.choices else ""
-    usage = usage_to_dict(resp.usage)
-    return content, usage
+    return await _complete_with_fallbacks(client, model, messages)

@@ -23,6 +23,9 @@ MODEL_OPTIONS = [
         id="openai/gpt-4.1-mini", label="GPT-4.1 Mini", lab="OpenAI", is_default=True
     ),
     ModelOption(id="openai/gpt-5-mini", label="GPT-5 Mini", lab="OpenAI"),
+    ModelOption(id="openai/gpt-5.6-luna", label="GPT-5.6 Luna", lab="OpenAI"),
+    ModelOption(id="openai/gpt-5.6-terra", label="GPT-5.6 Terra", lab="OpenAI"),
+    ModelOption(id="openai/gpt-5.6-sol", label="GPT-5.6 Sol", lab="OpenAI"),
     ModelOption(id="qwen/qwen3.6-27b", label="Qwen 3.6 27B", lab="Qwen"),
     ModelOption(id="qwen/qwen3.7-plus", label="Qwen 3.7 Plus", lab="Qwen"),
 ]

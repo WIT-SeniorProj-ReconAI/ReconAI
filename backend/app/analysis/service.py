@@ -74,6 +74,8 @@ def _parse_report(content: str) -> tuple[AnalysisReport | None, str | None]:
             continue
     if data is None:
         return None, "model did not return valid or repairable JSON"
+    if not isinstance(data, dict):
+        return None, "model did not return a JSON object matching the report schema"
     try:
         report = AnalysisReport.model_validate(data)
         report.findings.sort(

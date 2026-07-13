@@ -97,6 +97,13 @@ def test_parse_report_rejects_non_json() -> None:
     assert report is None and error
 
 
+def test_parse_report_rejects_repaired_non_object() -> None:
+    report, error = _parse_report("```json\n\n```")
+
+    assert report is None
+    assert error == "model did not return a JSON object matching the report schema"
+
+
 def test_parse_report_orders_findings_by_severity() -> None:
     report, error = _parse_report(
         """
