@@ -86,6 +86,13 @@ def test_structured_report_response_format_is_strict() -> None:
     assert chain["additionalProperties"] is False
 
 
+def test_usage_aggregation_keeps_partial_cost_telemetry() -> None:
+    usage = agent._add_usage({"prompt_tokens": 2}, {"completion_tokens": 3, "cost": 0.2})
+    assert usage == {"prompt_tokens": 2, "completion_tokens": 3, "cost": 0.2}
+    usage = agent._add_usage(usage, {"prompt_tokens": 4})
+    assert usage == {"prompt_tokens": 6, "completion_tokens": 3, "cost": 0.2}
+
+
 def test_structured_request_requires_supported_provider_parameters() -> None:
     extra_body = openrouter.request_extra_body(require_parameters=True)
 
@@ -100,7 +107,7 @@ async def test_complete_falls_back_from_structured_to_json_object(
     fake = FakeClient(
         [
             RuntimeError("structured outputs unsupported"),
-            _response('{"summary":"ok","overall_risk":"info","findings":[],"attack_chains":[]}')
+            _response('{"summary":"ok","overall_risk":"info","findings":[],"attack_chains":[]}'),
         ]
     )
     monkeypatch.setattr(openrouter, "build_client", lambda: fake)
@@ -120,16 +127,21 @@ async def test_complete_falls_back_from_empty_structured_response(
 ) -> None:
     fake = FakeClient(
         [
-            _response(""),
-            _response('{"summary":"ok","overall_risk":"info","findings":[],"attack_chains":[]}'),
+            _response("", FakeUsage(prompt_tokens=2, completion_tokens=1, cost=0.5)),
+            _response(
+                '{"summary":"ok","overall_risk":"info","findings":[],"attack_chains":[]}',
+                FakeUsage(prompt_tokens=3, completion_tokens=4, cost=0.1),
+            ),
         ]
     )
     monkeypatch.setattr(openrouter, "build_client", lambda: fake)
 
-    content, _usage = await openrouter.complete("test/model", "system", "user")
+    content, usage = await openrouter.complete("test/model", "system", "user", max_tokens=4000)
 
     assert json.loads(content)["summary"] == "ok"
+    assert usage == {"prompt_tokens": 5, "completion_tokens": 5, "cost": 0.6}
     assert len(fake.completions.calls) == 2
+    assert all(call["max_tokens"] == 4000 for call in fake.completions.calls)
     assert fake.completions.calls[1]["response_format"] == {"type": "json_object"}
 
 
@@ -190,9 +202,7 @@ async def test_cve_tool_rounds_do_not_request_structured_output(
     async def fake_search(query: str) -> list[dict[str, str]]:
         return [{"id": "CVE-2020-0001", "query": query}]
 
-    async def fake_final(
-        model: str, messages: list[dict[str, Any]]
-    ) -> tuple[str, dict[str, Any]]:
+    async def fake_final(model: str, messages: list[dict[str, Any]]) -> tuple[str, dict[str, Any]]:
         captured_messages.extend(messages)
         return (
             '{"summary":"ok","overall_risk":"info","findings":[],"attack_chains":[]}',
@@ -210,6 +220,31 @@ async def test_cve_tool_rounds_do_not_request_structured_output(
     assert all("response_format" not in call for call in fake.completions.calls)
     assert all("tools" in call for call in fake.completions.calls)
     assert any(message["role"] == "tool" for message in captured_messages)
+
+
+@pytest.mark.asyncio
+async def test_tool_usage_survives_final_provider_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    done_message = SimpleNamespace(content="", tool_calls=None)
+    fake = FakeClient(
+        [
+            SimpleNamespace(
+                choices=[SimpleNamespace(message=done_message)],
+                usage=FakeUsage(prompt_tokens=2, completion_tokens=1, cost=0.2),
+            )
+        ]
+    )
+
+    async def failed_final(*args: Any, **kwargs: Any):
+        raise openrouter.OpenRouterError("provider failed")
+
+    monkeypatch.setattr(agent, "build_client", lambda: fake)
+    monkeypatch.setattr(agent, "complete_report_from_messages", failed_final)
+
+    with pytest.raises(openrouter.OpenRouterError) as exc_info:
+        await agent.analyze_with_cve_lookup("test/model", "system", "user")
+    assert exc_info.value.usage["cost"] == 0.2
 
 
 @pytest.mark.asyncio
@@ -233,9 +268,7 @@ async def test_stream_without_cve_tool_goes_directly_to_structured_final(
 
     events = [
         event
-        async for event in agent.stream_analysis(
-            "test/model", "system", "user", use_cve_tool=False
-        )
+        async for event in agent.stream_analysis("test/model", "system", "user", use_cve_tool=False)
     ]
 
     assert [event["type"] for event in events] == ["token", "token", "final"]
@@ -272,9 +305,7 @@ async def test_stream_retries_empty_structured_final(
 
     events = [
         event
-        async for event in agent.stream_analysis(
-            "test/model", "system", "user", use_cve_tool=False
-        )
+        async for event in agent.stream_analysis("test/model", "system", "user", use_cve_tool=False)
     ]
 
     assert events[-1]["type"] == "final"

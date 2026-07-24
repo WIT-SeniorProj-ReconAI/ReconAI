@@ -1,0 +1,1 @@
+{"id":"clean-minimal","version":1,"title":"Clean minimal host","description":"Authorized synthetic host with no security findings.","host":"clean.example.test","findings":[],"expectations":{"findings":[],"allowed_services":[],"allowed_cves":[],"forbidden_cves":[],"require_attack_chain":false,"forbid_attack_chain":true},"frozen_cve_search":{},"frozen_cve_verify":{}}

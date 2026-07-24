@@ -38,9 +38,7 @@ async def claim_analysis(session: AsyncSession, scan_id: uuid.UUID) -> bool:
 
 async def set_analysis_status(session: AsyncSession, scan_id: uuid.UUID, status: str) -> None:
     """Set ``analysis_status`` (e.g. back to ``none`` to release, or ``done``/``failed``)."""
-    await session.execute(
-        update(Scan).where(Scan.id == scan_id).values(analysis_status=status)
-    )
+    await session.execute(update(Scan).where(Scan.id == scan_id).values(analysis_status=status))
 
 
 async def persist_analysis(

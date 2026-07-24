@@ -13,9 +13,7 @@ router = APIRouter(prefix="/api/targets", tags=["targets"])
 
 
 @router.post("", response_model=TargetOut, status_code=status.HTTP_201_CREATED)
-async def create_target(
-    payload: TargetCreate, session: SessionDep, user: CurrentUserDep
-) -> Target:
+async def create_target(payload: TargetCreate, session: SessionDep, user: CurrentUserDep) -> Target:
     """Register a host as an authorized scan target."""
     target = Target(user_id=user.id, host=payload.host, auth_proof=payload.auth_proof)
     session.add(target)

@@ -25,9 +25,7 @@ def _service_info(service_el: ET.Element | None) -> ServiceInfo:
     if service_el is None:
         return ServiceInfo()
     version = " ".join(
-        part
-        for key in ("product", "version", "extrainfo")
-        if (part := service_el.get(key))
+        part for key in ("product", "version", "extrainfo") if (part := service_el.get(key))
     )
     return ServiceInfo(
         name=service_el.get("name"),

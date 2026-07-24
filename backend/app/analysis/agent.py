@@ -19,6 +19,7 @@ from app.analysis.openrouter import (
     OpenRouterError,
     build_client,
     complete_report_from_messages,
+    merge_usage,
     request_extra_body,
     structured_report_response_format,
     usage_to_dict,
@@ -35,9 +36,7 @@ CVE_TOOL: ChatCompletionToolParam = {
         ),
         "parameters": {
             "type": "object",
-            "properties": {
-                "query": {"type": "string", "description": "service name and version"}
-            },
+            "properties": {"query": {"type": "string", "description": "service name and version"}},
             "required": ["query"],
         },
     },
@@ -47,21 +46,23 @@ MAX_ROUNDS = 4
 
 
 def _add_usage(total: dict[str, Any] | None, more: dict[str, Any] | None) -> dict[str, Any] | None:
-    if more is None:
-        return total
-    if total is None:
-        return dict(more)
-    for key in ("prompt_tokens", "completion_tokens", "total_tokens", "cost"):
-        a, b = total.get(key), more.get(key)
-        if isinstance(a, int | float) and isinstance(b, int | float):
-            total[key] = a + b
-    return total
+    return merge_usage(total, more)
 
 
 async def analyze_with_cve_lookup(
-    model: str, system: str, user: str
+    model: str,
+    system: str,
+    user: str,
+    *,
+    search_fn: Any = None,
+    max_tokens: int | None = None,
 ) -> tuple[str, dict[str, Any] | None, list[str]]:
-    """Run the tool loop, returning ``(final_content, usage, queries_searched)``."""
+    """Run the tool loop, returning ``(final_content, usage, queries_searched)``.
+
+    ``search_fn`` lets authorized benchmark fixtures freeze tool data;
+    production callers retain the live NVD default.
+    """
+    cve_search = search_fn or search_cves
     client = build_client()
     messages: list[ChatCompletionMessageParam] = [
         {"role": "system", "content": system},
@@ -75,13 +76,16 @@ async def analyze_with_cve_lookup(
         if not use_tools:
             break
         try:
-            resp = await client.chat.completions.create(
-                model=model,
-                messages=messages,
-                tools=[CVE_TOOL],
-                temperature=0.2,
-                extra_body=request_extra_body(),
-            )
+            kwargs: dict[str, Any] = {
+                "model": model,
+                "messages": messages,
+                "tools": [CVE_TOOL],
+                "temperature": 0.2,
+                "extra_body": request_extra_body(),
+            }
+            if max_tokens is not None:
+                kwargs["max_tokens"] = max_tokens
+            resp = await client.chat.completions.create(**kwargs)
         except Exception:  # noqa: BLE001 — model may reject tools; retry without them
             use_tools = False
             break
@@ -127,7 +131,7 @@ async def analyze_with_cve_lookup(
             query = str(args.get("query", "")).strip()
             if query:
                 queries.append(query)
-            results = await search_cves(query) if query else []
+            results = await cve_search(query) if query else []
             messages.append(
                 cast(
                     ChatCompletionMessageParam,
@@ -135,7 +139,12 @@ async def analyze_with_cve_lookup(
                 )
             )
 
-    content, final_usage = await complete_report_from_messages(model, messages)
+    try:
+        final_kwargs = {"max_tokens": max_tokens} if max_tokens is not None else {}
+        content, final_usage = await complete_report_from_messages(model, messages, **final_kwargs)
+    except OpenRouterError as exc:
+        exc.usage = _add_usage(usage, exc.usage)
+        raise
     usage = _add_usage(usage, final_usage)
     return content, usage, queries
 

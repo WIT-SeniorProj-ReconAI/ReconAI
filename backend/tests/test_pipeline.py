@@ -74,7 +74,7 @@ async def test_tool_missing_is_recorded_as_skipped() -> None:
     module = FakeModule("nmap_mod", raises=ToolNotInstalledError("nmap"))
     results = await run_pipeline(_ctx(), [module])
 
-    (_, result), = results
+    ((_, result),) = results
     assert result.raw_output["status"] == "skipped"
     assert "nmap" in result.raw_output["reason"]
 

@@ -57,6 +57,18 @@ services:
     depends_on:
       - backend
 
+  # Explicit profile: this service never runs with the normal application stack.
+  # Override the command with `run ...` to make paid calls; default only prints help.
+  benchmark:
+    build: ./backend
+    profiles: ["benchmark"]
+    environment:
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    user: "${BENCHMARK_UID:-1000}:${BENCHMARK_GID:-1000}"
+    volumes:
+      - ./benchmark-results:/benchmark-results:z
+    command: ["python", "-m", "app.benchmark.cli", "--help"]
+
   # Authorized scan targets for testing the modules. Not part of the normal
   # stack — start them explicitly with the "test" profile, e.g.
   #   docker compose --profile test up -d juiceshop tls-target

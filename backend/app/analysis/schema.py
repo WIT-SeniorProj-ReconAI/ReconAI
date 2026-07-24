@@ -75,7 +75,12 @@ class AnalysisFinding(BaseModel):
     cves: list[str] = Field(default_factory=list[str])
 
     @field_validator(
-        "title", "severity", "affected", "explanation", "remediation", "evidence",
+        "title",
+        "severity",
+        "affected",
+        "explanation",
+        "remediation",
+        "evidence",
         mode="before",
     )
     @classmethod

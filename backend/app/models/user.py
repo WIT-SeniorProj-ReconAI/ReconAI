@@ -24,6 +24,4 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     targets: Mapped[list[Target]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
-    scans: Mapped[list[Scan]] = relationship(
-        back_populates="user", cascade="all, delete-orphan"
-    )
+    scans: Mapped[list[Scan]] = relationship(back_populates="user", cascade="all, delete-orphan")

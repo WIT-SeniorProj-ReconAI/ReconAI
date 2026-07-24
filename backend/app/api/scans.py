@@ -40,9 +40,7 @@ def _to_out(scan: Scan, host: str) -> ScanOut:
 
 
 @router.post("", response_model=ScanOut, status_code=status.HTTP_201_CREATED)
-async def create_scan(
-    payload: ScanCreate, session: SessionDep, user: CurrentUserDep
-) -> ScanOut:
+async def create_scan(payload: ScanCreate, session: SessionDep, user: CurrentUserDep) -> ScanOut:
     """Queue a scan against a previously registered, active target."""
     target = await session.get(Target, payload.target_id)
     if target is None or target.user_id != user.id:
@@ -75,9 +73,7 @@ async def create_scan(
                 "reason": "missing_auth_proof",
             },
         )
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST, "target authorization proof is required"
-        )
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "target authorization proof is required")
 
     scan = Scan(
         user_id=user.id,
@@ -107,9 +103,7 @@ async def list_scans(session: SessionDep, user: CurrentUserDep) -> list[ScanOut]
 
 
 @router.get("/{scan_id}", response_model=ScanOut)
-async def get_scan(
-    scan_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
-) -> ScanOut:
+async def get_scan(scan_id: uuid.UUID, session: SessionDep, user: CurrentUserDep) -> ScanOut:
     result = await session.execute(
         select(Scan)
         .where(Scan.id == scan_id, Scan.user_id == user.id)
@@ -127,9 +121,7 @@ async def get_scan_results(
 ) -> list[ScanResult]:
     """Raw per-module output for a scan (one row per module that ran)."""
     if (
-        await session.execute(
-            select(Scan.id).where(Scan.id == scan_id, Scan.user_id == user.id)
-        )
+        await session.execute(select(Scan.id).where(Scan.id == scan_id, Scan.user_id == user.id))
     ).scalar_one_or_none() is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "scan not found")
     result = await session.execute(

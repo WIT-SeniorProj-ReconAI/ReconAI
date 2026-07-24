@@ -55,9 +55,7 @@ async def get_current_user(
         if token_csrf and csrf_header != token_csrf:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "CSRF token missing or invalid")
 
-    user = (
-        await session.execute(select(User).where(User.id == user_id))
-    ).scalar_one_or_none()
+    user = (await session.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid credentials")
     return user

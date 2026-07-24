@@ -70,9 +70,7 @@ async def _persist_one(
             )
         )
         await session.execute(
-            update(Scan)
-            .where(Scan.id == scan_id)
-            .values(modules_done=done, modules_total=total)
+            update(Scan).where(Scan.id == scan_id).values(modules_done=done, modules_total=total)
         )
 
 

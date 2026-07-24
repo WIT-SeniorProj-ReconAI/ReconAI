@@ -28,9 +28,7 @@ def normalize_email(email: str) -> str:
 
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
-    digest = hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8"), salt, _PASSWORD_ITERATIONS
-    )
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _PASSWORD_ITERATIONS)
     return (
         f"pbkdf2_sha256${_PASSWORD_ITERATIONS}$"
         f"{base64.urlsafe_b64encode(salt).decode()}$"
@@ -45,9 +43,7 @@ def verify_password(password: str, password_hash: str) -> bool:
             return False
         salt = base64.urlsafe_b64decode(salt_raw.encode())
         expected = base64.urlsafe_b64decode(digest_raw.encode())
-        digest = hashlib.pbkdf2_hmac(
-            "sha256", password.encode("utf-8"), salt, int(iterations_raw)
-        )
+        digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, int(iterations_raw))
     except (ValueError, TypeError):
         return False
     return hmac.compare_digest(digest, expected)
@@ -67,9 +63,7 @@ def create_access_token(subject: str, csrf_token: str | None = None) -> str:
     payload: dict[str, Any] = {
         "sub": subject,
         "iat": int(now.timestamp()),
-        "exp": int(
-            (now + timedelta(minutes=settings.auth_token_expire_minutes)).timestamp()
-        ),
+        "exp": int((now + timedelta(minutes=settings.auth_token_expire_minutes)).timestamp()),
     }
     if csrf_token is not None:
         payload["csrf"] = csrf_token

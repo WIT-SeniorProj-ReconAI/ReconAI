@@ -31,5 +31,9 @@ frontend/dist/
 *.swp
 .DS_Store
 
+# ---- Benchmark/subagent generated artifacts ----
+benchmark-results/
+.pi-subagents/
+
 # ---- Misc ----
 *.log

@@ -36,9 +36,7 @@ async def _load_scan_report(
 
 
 @router.get("/{scan_id}/report.pdf")
-async def get_report_pdf(
-    scan_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
-) -> Response:
+async def get_report_pdf(scan_id: uuid.UUID, session: SessionDep, user: CurrentUserDep) -> Response:
     """Export the same report template as a PDF via WeasyPrint."""
     scan, report = await _load_scan_report(scan_id, session, user)
     pdf, filename = render_report_pdf(scan, report)

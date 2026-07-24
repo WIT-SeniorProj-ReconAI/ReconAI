@@ -11,7 +11,8 @@ This repo contains the project structure, the database models, a runnable skelet
 **modular scanning engine** (see [Scanning engine](#scanning-engine)), an
 **AI-analysis layer** that turns raw scan output into a prioritized report via OpenRouter,
 and a **Phase 4 report exporter** that renders the persisted analysis to stable web and
-PDF outputs (see [Web UI & API](#web-ui--api)).
+PDF outputs (see [Web UI & API](#web-ui--api)). A DB-free, budget-capped model benchmark
+is documented in [docs/model-benchmarking.md](docs/model-benchmarking.md).
 
 ## Stack
 

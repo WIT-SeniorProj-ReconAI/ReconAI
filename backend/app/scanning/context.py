@@ -61,10 +61,7 @@ class OpenPort:
     def is_smb(self) -> bool:
         svc = (self.service or "").lower()
         return (
-            self.port in _SMB_PORTS
-            or "microsoft-ds" in svc
-            or "netbios-ssn" in svc
-            or "smb" in svc
+            self.port in _SMB_PORTS or "microsoft-ds" in svc or "netbios-ssn" in svc or "smb" in svc
         )
 
     @property

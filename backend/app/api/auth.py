@@ -83,9 +83,7 @@ async def register(payload: AuthRequest, session: SessionDep, response: Response
 @router.post("/login", response_model=AuthOut)
 async def login(payload: AuthRequest, session: SessionDep, response: Response) -> AuthOut:
     email = normalize_email(payload.email)
-    user = (
-        await session.execute(select(User).where(User.email == email))
-    ).scalar_one_or_none()
+    user = (await session.execute(select(User).where(User.email == email))).scalar_one_or_none()
     if user is None or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid credentials")
     return _auth_response(response, user)

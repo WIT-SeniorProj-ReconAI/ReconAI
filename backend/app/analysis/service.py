@@ -103,10 +103,12 @@ def _cited_cves(report: AnalysisReport) -> list[str]:
     return seen
 
 
-async def _validate_cves(report: AnalysisReport) -> list[CveCheck]:
+async def _validate_cves(report: AnalysisReport, *, verify_fn: Any = None) -> list[CveCheck]:
+    """Validate cited CVEs, with an injectable lookup for deterministic benchmarks."""
+    verifier = verify_fn or verify_cve
     checks: list[CveCheck] = []
     for cve_id in _cited_cves(report)[:_MAX_CVE_CHECKS]:
-        verified, data = await verify_cve(cve_id)
+        verified, data = await verifier(cve_id)
         data = data or {}
         checks.append(
             CveCheck(
@@ -143,36 +145,52 @@ async def _load_scan_and_findings(
     return scan, findings
 
 
-async def analyze_scan(
-    session: AsyncSession, scan_id: uuid.UUID, model: str, lookup_cves: bool = True
-) -> AnalyzeResponse | None:
-    """Run the analysis for one scan. Returns ``None`` if the scan doesn't exist."""
-    loaded = await _load_scan_and_findings(session, scan_id)
-    if loaded is None:
-        return None
-    scan, findings = loaded
+async def analyze_findings(
+    host: str,
+    findings: list[dict[str, Any]],
+    model: str,
+    lookup_cves: bool = True,
+    *,
+    cve_search: Any = None,
+    cve_verify: Any = None,
+    max_tokens: int | None = None,
+) -> AnalyzeResponse:
+    """Analyze normalized findings without loading or writing application data.
 
+    This is the production analysis seam used by benchmarks. It deliberately
+    retains the real prompt, provider fallbacks, tolerant parser, tool loop,
+    usage/cost accounting, CVE validation, and public response schema.
+    """
     system_prompt = build_system_prompt(with_tools=lookup_cves)
-    user_prompt = build_user_prompt(scan.target_host_snapshot or scan.target.host, findings)
+    user_prompt = build_user_prompt(host, findings)
 
     queries: list[str] = []
     start = time.perf_counter()
     try:
         if lookup_cves:
+            kwargs = {"search_fn": cve_search}
+            if max_tokens is not None:
+                kwargs["max_tokens"] = max_tokens
             content, usage, queries = await analyze_with_cve_lookup(
-                model, system_prompt, user_prompt
+                model, system_prompt, user_prompt, **kwargs
             )
         else:
-            content, usage = await complete(model, system_prompt, user_prompt)
+            kwargs = {"max_tokens": max_tokens} if max_tokens is not None else {}
+            content, usage = await complete(model, system_prompt, user_prompt, **kwargs)
     except Exception as exc:  # noqa: BLE001 — surface any model/transport error to the UI
         latency_ms = int((time.perf_counter() - start) * 1000)
+        usage = getattr(exc, "usage", None)
         return AnalyzeResponse(
-            model=model, latency_ms=latency_ms, error=f"model call failed: {exc}"
+            model=model,
+            latency_ms=latency_ms,
+            usage=usage,
+            cost_usd=_cost(usage),
+            error=f"model call failed: {exc}",
         )
     latency_ms = int((time.perf_counter() - start) * 1000)
 
     report, error = _parse_report(content)
-    cve_checks = await _validate_cves(report) if report is not None else []
+    cve_checks = await _validate_cves(report, verify_fn=cve_verify) if report is not None else []
 
     return AnalyzeResponse(
         model=model,
@@ -184,6 +202,19 @@ async def analyze_scan(
         cve_queries=queries,
         error=error,
         raw=content if error else None,
+    )
+
+
+async def analyze_scan(
+    session: AsyncSession, scan_id: uuid.UUID, model: str, lookup_cves: bool = True
+) -> AnalyzeResponse | None:
+    """Run the analysis for one scan. Returns ``None`` if the scan doesn't exist."""
+    loaded = await _load_scan_and_findings(session, scan_id)
+    if loaded is None:
+        return None
+    scan, findings = loaded
+    return await analyze_findings(
+        scan.target_host_snapshot or scan.target.host, findings, model, lookup_cves
     )
 
 

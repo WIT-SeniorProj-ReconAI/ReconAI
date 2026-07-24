@@ -98,9 +98,7 @@ async def _resolve(host: str) -> dict:
             return []
 
     spf = next((r for r in await txt(host) if r.lower().startswith("v=spf1")), None)
-    dmarc = next(
-        (r for r in await txt(f"_dmarc.{host}") if r.lower().startswith("v=dmarc1")), None
-    )
+    dmarc = next((r for r in await txt(f"_dmarc.{host}") if r.lower().startswith("v=dmarc1")), None)
 
     dkim: dict[str, str] = {}
     for selector in DKIM_SELECTORS:

@@ -1,0 +1,7 @@
+{
+  "01-clean-minimal.json": "74bdda8b8e5498c0c6f7d80a7a0b21c5916f1ac69b56a12906552510db38121b",
+  "02-deprecated-tls.json": "73c5be8b0f82409b758deccbcf47b74deb8b19b8fcbf93c7ced26fbf62e0ba60",
+  "03-vulnerable-web-app.json": "a03d07373cb12449f1d38ab122f9620b91cb97b5f791e162840dcc6a90552d0b",
+  "04-versioned-service-cve.json": "ce711cd53e974cbe7235cf6dc7afc8f56f4618de0479fc87259757c6d0112d3a",
+  "05-multi-finding-chain.json": "eef9495d0bc96456565bcbe36fcac6e3150501338f89644a82cce1695a569103"
+}

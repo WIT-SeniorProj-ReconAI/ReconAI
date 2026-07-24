@@ -17,7 +17,11 @@ from app.core.config import settings
 
 
 class OpenRouterError(RuntimeError):
-    pass
+    """Provider failure that may still carry billable usage telemetry."""
+
+    def __init__(self, message: str, usage: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.usage = usage
 
 
 # Ask OpenRouter to include the actual generation cost (USD) in the usage object
@@ -154,6 +158,20 @@ def usage_to_dict(usage: Any) -> dict[str, Any] | None:
     return data
 
 
+def merge_usage(total: dict[str, Any] | None, more: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Add numeric token/cost fields without dropping later partial telemetry."""
+    if more is None:
+        return total
+    if total is None:
+        return dict(more)
+    for key in ("prompt_tokens", "completion_tokens", "total_tokens", "cost"):
+        value = more.get(key)
+        if isinstance(value, int | float):
+            previous = total.get(key)
+            total[key] = (previous if isinstance(previous, int | float) else 0) + value
+    return total
+
+
 def _message_content_text(message: Any) -> str:
     """Return assistant text across SDK/provider content shapes."""
     content = getattr(message, "content", None)
@@ -179,7 +197,11 @@ def _completion_content(resp: Any) -> str:
 
 
 async def _complete_with_fallbacks(
-    client: AsyncOpenAI, model: str, messages: list[ChatCompletionMessageParam]
+    client: AsyncOpenAI,
+    model: str,
+    messages: list[ChatCompletionMessageParam],
+    *,
+    max_tokens: int | None = None,
 ) -> tuple[str, dict[str, Any] | None]:
     attempts = [
         {
@@ -191,30 +213,37 @@ async def _complete_with_fallbacks(
     ]
     last_error: Exception | None = None
     saw_empty = False
+    usage: dict[str, Any] | None = None
     for attempt in attempts:
+        request = dict(attempt)
+        if max_tokens is not None:
+            request["max_tokens"] = max_tokens
         try:
             resp = await client.chat.completions.create(
                 model=model,
                 messages=messages,
                 temperature=0.2,
-                **attempt,
+                **request,
             )
         except Exception as exc:  # noqa: BLE001 - try the next response mode.
             last_error = exc
             continue
+        usage = merge_usage(usage, usage_to_dict(resp.usage))
         content = _completion_content(resp)
         if content.strip():
-            return content, usage_to_dict(resp.usage)
+            return content, usage
         saw_empty = True
 
     if saw_empty:
-        raise OpenRouterError("model returned an empty response")
+        raise OpenRouterError("model returned an empty response", usage=usage)
     if last_error is not None:
-        raise last_error
+        raise OpenRouterError(str(last_error), usage=usage) from last_error
     raise OpenRouterError("model returned no choices")
 
 
-async def complete(model: str, system: str, user: str) -> tuple[str, dict[str, Any] | None]:
+async def complete(
+    model: str, system: str, user: str, *, max_tokens: int | None = None
+) -> tuple[str, dict[str, Any] | None]:
     """Run one chat completion, returning ``(content, usage)``.
 
     Asks OpenRouter for a strict structured output first. Some model/provider
@@ -228,11 +257,14 @@ async def complete(model: str, system: str, user: str) -> tuple[str, dict[str, A
         {"role": "system", "content": system},
         {"role": "user", "content": user},
     ]
-    return await _complete_with_fallbacks(client, model, messages)
+    return await _complete_with_fallbacks(client, model, messages, max_tokens=max_tokens)
 
 
 async def complete_report_from_messages(
-    model: str, messages: list[ChatCompletionMessageParam]
+    model: str,
+    messages: list[ChatCompletionMessageParam],
+    *,
+    max_tokens: int | None = None,
 ) -> tuple[str, dict[str, Any] | None]:
     """Generate the final report from an existing conversation.
 
@@ -240,4 +272,4 @@ async def complete_report_from_messages(
     but the previous turns must stay available as context.
     """
     client = build_client()
-    return await _complete_with_fallbacks(client, model, messages)
+    return await _complete_with_fallbacks(client, model, messages, max_tokens=max_tokens)

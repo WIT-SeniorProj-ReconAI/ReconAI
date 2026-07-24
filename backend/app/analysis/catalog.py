@@ -15,13 +15,13 @@ MODEL_OPTIONS = [
     ModelOption(id="anthropic/claude-sonnet-4.6", label="Claude Sonnet 4.6", lab="Anthropic"),
     ModelOption(id="anthropic/claude-sonnet-5", label="Claude Sonnet 5", lab="Anthropic"),
     ModelOption(id="anthropic/claude-opus-4.8", label="Claude Opus 4.8", lab="Anthropic"),
+    ModelOption(id="anthropic/claude-opus-5", label="Claude Opus 5", lab="Anthropic"),
     ModelOption(id="deepseek/deepseek-v4-flash", label="Deepseek V4 Flash", lab="DeepSeek"),
     ModelOption(id="deepseek/deepseek-v4-pro", label="Deepseek V4 Pro", lab="DeepSeek"),
     ModelOption(id="google/gemini-2.5-flash", label="Gemini 2.5 Flash", lab="Google"),
+    ModelOption(id="moonshotai/kimi-k3", label="Kimi K3", lab="Moonshot AI"),
     ModelOption(id="openai/gpt-4o-mini", label="GPT-4o Mini", lab="OpenAI"),
-    ModelOption(
-        id="openai/gpt-4.1-mini", label="GPT-4.1 Mini", lab="OpenAI", is_default=True
-    ),
+    ModelOption(id="openai/gpt-4.1-mini", label="GPT-4.1 Mini", lab="OpenAI", is_default=True),
     ModelOption(id="openai/gpt-5-mini", label="GPT-5 Mini", lab="OpenAI"),
     ModelOption(id="openai/gpt-5.6-luna", label="GPT-5.6 Luna", lab="OpenAI"),
     ModelOption(id="openai/gpt-5.6-terra", label="GPT-5.6 Terra", lab="OpenAI"),

@@ -70,9 +70,7 @@ async def get_analysis(
     Lets the UI render a stored report on load/refresh without re-running the model.
     """
     scan = (
-        await session.execute(
-            select(Scan).where(Scan.id == scan_id, Scan.user_id == user.id)
-        )
+        await session.execute(select(Scan).where(Scan.id == scan_id, Scan.user_id == user.id))
     ).scalar_one_or_none()
     if scan is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "scan not found")
@@ -87,9 +85,7 @@ def _sse(event: dict) -> str:
     return f"data: {json.dumps(event)}\n\n"
 
 
-def _schedule_disconnected_analysis(
-    scan_id: uuid.UUID, model: str, lookup_cves: bool
-) -> None:
+def _schedule_disconnected_analysis(scan_id: uuid.UUID, model: str, lookup_cves: bool) -> None:
     task = asyncio.create_task(finish_claimed_analysis(scan_id, model, lookup_cves))
     _background_analysis_tasks.add(task)
 
@@ -125,9 +121,7 @@ async def analyze_stream(
         )
     async with SessionLocal() as session, session.begin():
         scan = (
-            await session.execute(
-                select(Scan).where(Scan.id == scan_id, Scan.user_id == user.id)
-            )
+            await session.execute(select(Scan).where(Scan.id == scan_id, Scan.user_id == user.id))
         ).scalar_one_or_none()
         if scan is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "scan not found")
@@ -135,9 +129,7 @@ async def analyze_stream(
         if force:
             await set_analysis_status(session, scan_id, "none")
         if not await claim_analysis(session, scan_id):
-            raise HTTPException(
-                status.HTTP_409_CONFLICT, "analysis already running or completed"
-            )
+            raise HTTPException(status.HTTP_409_CONFLICT, "analysis already running or completed")
 
     async def event_stream() -> AsyncIterator[str]:
         try:
