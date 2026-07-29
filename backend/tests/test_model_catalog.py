@@ -17,6 +17,7 @@ def test_model_catalog_exposes_lab_groups() -> None:
 
     assert by_id["anthropic/claude-sonnet-4.6"].lab == "Anthropic"
     assert by_id["anthropic/claude-sonnet-5"].lab == "Anthropic"
+    assert by_id["anthropic/claude-opus-5"].label == "Claude Opus 5"
     assert by_id["openai/gpt-5.6-luna"].label == "GPT-5.6 Luna"
     assert by_id["openai/gpt-5.6-terra"].label == "GPT-5.6 Terra"
     assert by_id["openai/gpt-5.6-sol"].label == "GPT-5.6 Sol"

@@ -15,6 +15,7 @@ MODEL_OPTIONS = [
     ModelOption(id="anthropic/claude-sonnet-4.6", label="Claude Sonnet 4.6", lab="Anthropic"),
     ModelOption(id="anthropic/claude-sonnet-5", label="Claude Sonnet 5", lab="Anthropic"),
     ModelOption(id="anthropic/claude-opus-4.8", label="Claude Opus 4.8", lab="Anthropic"),
+    ModelOption(id="anthropic/claude-opus-5", label="Claude Opus 5", lab="Anthropic"),
     ModelOption(id="deepseek/deepseek-v4-flash", label="Deepseek V4 Flash", lab="DeepSeek"),
     ModelOption(id="deepseek/deepseek-v4-pro", label="Deepseek V4 Pro", lab="DeepSeek"),
     ModelOption(id="google/gemini-2.5-flash", label="Gemini 2.5 Flash", lab="Google"),
